@@ -9,10 +9,8 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.Iterator;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ThreadFactory;
@@ -45,7 +43,9 @@ public final class HttpServer {
     /** Every live connection, for the watchdog, eviction and shutdown. */
     final Set<Connection> registry = Collections.newSetFromMap(new ConcurrentHashMap<Connection, Boolean>());
 
-    private final Map<InetAddress, int[]> perAddress = new HashMap<InetAddress, int[]>();
+    private final AddressCounter perAddress = new AddressCounter();
+
+    private final AddressCounter upgradedPerAddress = new AddressCounter();
 
     private final List<Lingering> lingering = new ArrayList<Lingering>();
 
@@ -208,25 +208,54 @@ public final class HttpServer {
             try {
                 s = b.socket.accept();
                 failures = 0;
-            } catch (IOException e) {
+            } catch (Throwable e) { // an Error (no memory, no thread) must not end the only thread that accepts
                 if (state != STARTED) {
                     break;
                 }
                 failures++;
-                if (failures == 5 && log.isLoggable(Level.WARNING)) {
-                    log.log(Level.WARNING, "accept keeps failing, backing off", e);
+                if (failures == 5) {
+                    logSafely(Level.WARNING, "accept keeps failing, backing off", e);
                 }
                 sleepQuietly(acceptBackoff(failures));
                 continue;
             }
             accepted.incrementAndGet();
             open.incrementAndGet();
-            if (!acquireAddress(s.getInetAddress())) {
-                rejectedPerAddress.incrementAndGet();
-                reject(s, b.listener, false);
-                continue;
+            boolean counted = false;
+            try {
+                counted = acquireAddress(s.getInetAddress());
+                if (counted) {
+                    pool.submit(s, b.listener);
+                } else {
+                    rejectedPerAddress.incrementAndGet();
+                    reject(s, b.listener, false);
+                }
+            } catch (Throwable e) {
+                // submit() and reject() throw only before they took the connection over
+                logSafely(Level.SEVERE, "connection dropped", e);
+                discard(s, counted);
             }
-            pool.submit(s, b.listener);
+        }
+    }
+
+    /** Undoes the accounting of an accepted socket and closes it. */
+    private void discard(Socket s, boolean addressCounted) {
+        InetAddress address = s.getInetAddress(); // null once closed on Android 5.0-6.0
+        open.decrementAndGet();
+        if (addressCounted) {
+            releaseAddress(address);
+        }
+        closeQuietly(s);
+    }
+
+    /** Logs where a failing logger must not break the server's own threads. */
+    void logSafely(Level level, String message, Throwable error) {
+        try {
+            if (log.isLoggable(level)) {
+                log.log(level, message, error);
+            }
+        } catch (Throwable ignored) {
+            // nowhere left to report
         }
     }
 
@@ -235,28 +264,21 @@ public final class HttpServer {
         return Math.min(1000, 10L << Math.min(failures - 1, 7));
     }
 
-    boolean acquireAddress(InetAddress address) {
-        synchronized (perAddress) {
-            int[] n = perAddress.get(address);
-            if (n == null) {
-                perAddress.put(address, new int[] {1});
-                return true;
-            }
-            if (n[0] >= config.maxConnectionsPerAddress) {
-                return false;
-            }
-            n[0]++;
-            return true;
-        }
+    private boolean acquireAddress(InetAddress address) {
+        return perAddress.acquire(address, config.maxConnectionsPerAddress);
     }
 
     void releaseAddress(InetAddress address) {
-        synchronized (perAddress) {
-            int[] n = perAddress.get(address);
-            if (n != null && --n[0] <= 0) {
-                perAddress.remove(address);
-            }
-        }
+        perAddress.release(address);
+    }
+
+    /** Takes one of the address's upgraded connections. @return false if it has them all */
+    boolean acquireUpgrade(InetAddress address) {
+        return upgradedPerAddress.acquire(address, config.getMaxUpgradedConnectionsPerAddress());
+    }
+
+    void releaseUpgrade(InetAddress address) {
+        upgradedPerAddress.release(address);
     }
 
     /**
@@ -276,46 +298,54 @@ public final class HttpServer {
             }
             // TLS: no handshake, so no 503; still FIN and drain, or the unread ClientHello turns the close into a reset.
             s.shutdownOutput();
-        } catch (IOException e) {
-            closeQuietly(s);
-            return;
-        }
-        synchronized (lingering) {
-            if (lingering.size() >= config.getMaxConnections()) {
-                closeQuietly(s); // bounded: under a flood, lose the graceful 503 rather than memory and descriptors
-                return;
+            synchronized (lingering) {
+                if (lingering.size() < config.getMaxConnections()) {
+                    lingering.add(new Lingering(s, MonotonicClock.millis() + config.getLingerTimeout()));
+                    return;
+                }
             }
-            lingering.add(new Lingering(s, System.currentTimeMillis() + config.getLingerTimeout()));
+        } catch (IOException | RuntimeException | Error e) {
+            // closed below
         }
+        closeQuietly(s); // also under a flood: lose the graceful 503 rather than memory and descriptors
     }
 
     // ---------------------------------------------------------------- connections
 
     /** Runs one connection on the current worker thread. */
     void runConnection(Socket socket, ServerConfig.Listener listener, WorkerPool.Worker worker) {
-        Connection c = new Connection(this, socket, listener, worker);
-        registry.add(c);
+        InetAddress address = socket.getInetAddress(); // Android 5.0-6.0 returns null once the socket is closed
         try {
-            c.run();
+            Connection c = new Connection(this, socket, listener, worker);
+            registry.add(c);
+            try {
+                c.run();
+            } finally {
+                registry.remove(c);
+            }
         } finally {
-            registry.remove(c);
-            releaseAddress(socket.getInetAddress());
+            closeQuietly(socket);
+            releaseAddress(address);
             open.decrementAndGet();
         }
     }
 
-    /** Closes the idle connection that has waited longest, to free its worker for a queued socket. */
     /** Idle time before a keep-alive connection may be closed to make room for a queued one. */
     static final long MIN_EVICTABLE_IDLE_MS = 250;
 
+    /** The same for a connection that never sent a byte: clients send the first request at once. */
+    static final long MIN_EVICTABLE_SILENT_MS = 2000;
+
+    /** Closes the idle connection that has waited longest, to free its worker for a queued socket. */
     boolean evictOneIdle() {
-        long now = System.currentTimeMillis();
+        long now = MonotonicClock.millis();
         Connection oldest = null;
         for (Connection c : registry) {
-            // Only keep-alive connections: a fresh one may already hold its first request, and dropping it loses
-            // that request without an answer. A connection idle only briefly is likely between requests of a burst,
-            // so closing it would race the next request; the watchdog retries once it has idled long enough.
-            if (c.phase.get() == Connection.IDLE && c.requestCount > 0 && now - c.phaseSince >= MIN_EVICTABLE_IDLE_MS
+            // A connection idle only briefly is likely between requests of a burst, so closing it would race the next
+            // request; the watchdog retries once it has idled long enough. A fresh one may be about to send its first
+            // request and gets longer, but silent connections must not hold every worker.
+            if (c.phase.get() == Connection.IDLE
+                    && now - c.phaseSince >= (c.requestCount > 0 ? MIN_EVICTABLE_IDLE_MS : MIN_EVICTABLE_SILENT_MS)
                     && (oldest == null || c.phaseSince < oldest.phaseSince) && !c.hasPendingInput()) {
                 oldest = c;
             }
@@ -343,11 +373,9 @@ public final class HttpServer {
     void watchdogLoop() {
         while (state != STOPPED) {
             try {
-                watchdogTick(System.currentTimeMillis());
-            } catch (RuntimeException e) {
-                if (log.isLoggable(Level.WARNING)) {
-                    log.log(Level.WARNING, "watchdog error", e);
-                }
+                watchdogTick(MonotonicClock.millis());
+            } catch (Throwable e) { // without this thread no write timeout or queue expiry works
+                logSafely(Level.WARNING, "watchdog error", e);
             }
             synchronized (stateLock) {
                 if (state == STOPPED) {
@@ -376,12 +404,10 @@ public final class HttpServer {
             if (Connection.isBusy(p)) {
                 busy++;
             }
-            long ws = c.writeSince;
-            if (ws != 0 && now - ws > config.getWriteTimeout()) {
-                writeTimeouts.incrementAndGet();
-                c.writeTimedOut = true;
-                c.abortSocket();
-            } else if (p == Connection.READING_HEADERS && now - c.phaseSince > config.getHeaderTimeout() + 2000L
+            if (c.abortOverdueIo(now)) {
+                continue;
+            }
+            if (p == Connection.READING_HEADERS && now - c.phaseSince > config.getHeaderTimeout() + 2000L
                     || p == Connection.HANDSHAKING && now - c.phaseSince > c.listener.tls.getHandshakeTimeout() + 2000L) {
                 c.abortSocket();
             } else if (p == Connection.IDLE && underLoad && now - c.phaseSince > reducedIdle
@@ -447,6 +473,19 @@ public final class HttpServer {
 
     // ---------------------------------------------------------------- stop
 
+    /** How long upgraded connections may take to send their goodbye, even without a grace period. */
+    private static final long STOP_NOTICE_MS = 200;
+
+    private static void joinAll(List<Thread> threads, long deadline) {
+        try {
+            for (Thread t : threads) {
+                t.join(Math.max(1, deadline - MonotonicClock.millis()));
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
     /**
      * Stops: no new connections, idle connections and event streams closed at once, in-flight requests get
      * {@code graceMillis}, then remaining sockets are closed and workers interrupted.
@@ -464,13 +503,32 @@ public final class HttpServer {
             closeQuietly(b.socket);
         }
         pool.shutdown();
-        long deadline = System.currentTimeMillis() + Math.min(graceMillis, Long.MAX_VALUE / 2);
-        for (Connection c : registry) {
-            c.onServerStopping();
+        long deadline = MonotonicClock.millis() + Math.min(graceMillis, Long.MAX_VALUE / 2);
+        List<Thread> notifiers = new ArrayList<Thread>();
+        for (final Connection c : registry) {
+            if (c.upgraded == null) {
+                c.onServerStopping();
+                continue;
+            }
+            // The stop callback may block on a peer that does not read; that must not use up the others' grace.
+            try {
+                Thread t = stopThreads.newThread(new Runnable() {
+
+                    @Override
+                    public void run() {
+                        c.onServerStopping();
+                    }
+                });
+                t.start();
+                notifiers.add(t);
+            } catch (OutOfMemoryError e) {
+                c.abortSocket(); // no thread for a graceful close; the server must still stop
+            }
         }
-        while (!registry.isEmpty() && System.currentTimeMillis() < deadline) {
+        joinAll(notifiers, Math.max(deadline, MonotonicClock.millis() + STOP_NOTICE_MS));
+        while (!registry.isEmpty() && MonotonicClock.millis() < deadline) {
             sleepQuietly(10);
-            long now = System.currentTimeMillis();
+            long now = MonotonicClock.millis();
             for (Connection c : registry) {
                 if (c.phase.get() == Connection.IDLE) {
                     c.onServerStopping();
@@ -508,10 +566,10 @@ public final class HttpServer {
      * @throws InterruptedException if interrupted
      */
     public boolean awaitTermination(long millis) throws InterruptedException {
-        long deadline = System.currentTimeMillis() + millis;
+        long deadline = MonotonicClock.millis() + millis;
         synchronized (stateLock) {
             while (state != STOPPED) {
-                long left = deadline - System.currentTimeMillis();
+                long left = deadline - MonotonicClock.millis();
                 if (left <= 0) {
                     return false;
                 }
@@ -555,6 +613,17 @@ public final class HttpServer {
     }
 
     /** Names worker threads {@code tinyhttpd-worker-n} and passes the configured stack size. */
+    /** Threads that run the stop callbacks of upgraded connections; replaced in tests. */
+    ThreadFactory stopThreads = new ThreadFactory() {
+
+        @Override
+        public Thread newThread(Runnable r) {
+            Thread t = new Thread(r, "tinyhttpd-stop");
+            t.setDaemon(true);
+            return t;
+        }
+    };
+
     static final class DefaultThreadFactory implements ThreadFactory {
 
         private final AtomicInteger counter = new AtomicInteger();

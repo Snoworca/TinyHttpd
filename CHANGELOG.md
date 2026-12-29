@@ -1,5 +1,73 @@
 # Changelog
 
+## 3.2.0 - 2026-12-30
+
+## English
+
+TinyHttpd 3.2.0 is a security and robustness release. Upgrade from every earlier version, most urgently on Android 5.0 to 6.0. Existing public API is kept; behavior changes are listed below.
+
+### Fixed
+
+- **Android 5.0-6.0**: connections were not released from the per-address limit, so an address was refused with 503 after 32 connections until the server restarted.
+- **Timeouts over TLS**: idle, body, drain and closing timeouts now hold for incomplete TLS records. A client that starts a second TLS 1.2 handshake on a connection is disconnected.
+- **Clock changes**: setting the system time no longer drops connections or stretches timeouts.
+- **Resource shortages**: the acceptor, watchdog and worker pool survive a failed thread start, an out-of-memory error or a logger that throws. Silent new connections no longer keep every worker from queued ones.
+- **WebSocket**: messages after `close()` are discarded and the connection ends within seconds; `close()` and server `stop()` no longer wait for a peer that does not read; oversized fragmented messages are refused from their announced length; an `http://` origin is no longer the same origin as an `https://` server.
+- **Requests**: invalid control characters in header values, empty transfer codings and invalid hosts in absolute-form targets are answered with 400; the target's host replaces a contradicting `Host` header; chunk extensions are bounded; degenerate `Accept-Encoding` and `X-Forwarded-*` headers no longer cause errors.
+- **Bodies**: `minRequestBodyRate` also applies to large reads; multipart parsing takes linear time and handles an unlimited part-header size; `readForm` allocates as data arrives and accepts at most 10,000 fields.
+- **Sessions**: a logged-out session cannot return through a concurrent `rotate`; an address at its session limit replaces its oldest anonymous session instead of refusing logins; expiry no longer depends on the wall clock alone.
+- **Files and filters**: large directory listings are streamed; a file replaced by a link while opening is not sent; errors after compression started are sent uncompressed; closed event streams are released on the next subscription; `X-Forwarded-For` entries that are not IP addresses are ignored.
+
+### Added
+
+- `WebSocket.queueText`, `queueBinary` and `abort`; `WebSocketHandler.sendTimeout` and `maxQueuedBytes`; `UpgradedConnection.setWriteTimeout`, `getWriteTimeout` and `closeAfter`.
+- `minResponseRate` and `maxUpgradedConnectionsPerAddress` server options.
+- `StaticFileHandler.serveHidden`, `ForwardedHeadersFilter.allowedHosts`, `AccessLogFilter.logQuery`, `Router.strictTrailingSlash`, `SessionFilter.maxLifetime`.
+
+### Behavior changes to check
+
+- `StaticFileHandler` answers 404 for names starting with `.` (except `/.well-known/`) and for `/file.txt/`. Use `serveHidden(true)` to serve hidden files.
+- One client address may hold half of `maxUpgradedConnections`, but at least 8 (8 by default). Raise `maxUpgradedConnectionsPerAddress` behind a reverse proxy.
+- `CsrfFilter` checks every method except GET, HEAD, OPTIONS, TRACE, PROPFIND, REPORT and SEARCH.
+- `Session.rotate` also renews the CSRF token, and throws `IllegalStateException` if the session was invalidated meanwhile.
+- `WebSocket.close` throws `IllegalArgumentException` for codes that may not be sent.
+- `outputBufferBytes` must be at least 256.
+
+No dependencies were added. Java 8 bytecode and Android API 21 API checks remain; physical Android device verification is still pending. See the user guide for uploads, proxies and Internet-facing servers. BSD 3-Clause and the original NanoHttpd notices are included in every JAR.
+
+## 한국어
+
+TinyHttpd 3.2.0은 보안과 안정성을 개선한 릴리스입니다. 이전 버전을 쓰고 있다면 모두 업데이트하세요. Android 5.0~6.0에서는 특히 서둘러야 합니다. 기존 공개 API는 유지하며, 달라진 동작은 아래에 적었습니다.
+
+### 수정
+
+- **Android 5.0~6.0**: 끝난 연결이 주소별 제한에서 빠지지 않아, 한 주소가 32번 연결하면 서버를 재시작할 때까지 503을 받던 문제를 고쳤습니다.
+- **TLS 시간 제한**: 유휴·바디·잔여 바디·종료 시간 제한이 완성되지 않은 TLS 레코드에도 적용됩니다. 한 연결에서 TLS 1.2 핸드셰이크를 다시 시작하는 클라이언트는 끊습니다.
+- **시계 변경**: 시스템 시각을 바꿔도 연결이 끊기거나 시간 제한이 늘어나지 않습니다.
+- **자원 부족**: 스레드 시작 실패, 메모리 부족, 예외를 던지는 로거가 있어도 연결 수락·감시·워커 풀이 계속 동작합니다. 아무것도 보내지 않는 새 연결이 모든 워커를 붙잡아 대기 중인 연결을 막지 못합니다.
+- **WebSocket**: `close()` 뒤에 온 메시지는 버리고 몇 초 안에 연결을 끝냅니다. `close()`와 서버 `stop()`은 읽지 않는 상대를 기다리지 않습니다. 너무 큰 조각 메시지는 선언된 길이만 보고 거부합니다. `http://` 출처를 `https://` 서버와 같은 출처로 보지 않습니다.
+- **요청**: 헤더 값의 제어 문자, 빈 전송 코딩, 절대 형식 대상의 잘못된 호스트는 400입니다. 대상의 호스트와 다른 `Host` 헤더는 대상의 호스트로 바꿉니다. 청크 확장의 크기를 제한합니다. 비정상적인 `Accept-Encoding`과 `X-Forwarded-*` 헤더가 오류를 일으키지 않습니다.
+- **바디**: `minRequestBodyRate`가 큰 읽기에도 적용됩니다. multipart 해석은 크기에 비례하는 시간만 쓰며, 파트 헤더 크기를 무제한으로 둬도 동작합니다. `readForm`은 받은 만큼만 메모리를 할당하고 필드를 10,000개까지 받습니다.
+- **세션**: 로그아웃한 세션이 동시에 실행된 `rotate`로 되살아나지 않습니다. 주소별 세션 제한에 닿으면 로그인을 거부하는 대신 그 주소의 가장 오래된 익명 세션을 교체합니다. 만료가 시스템 시계에만 의존하지 않습니다.
+- **파일과 필터**: 큰 디렉터리 목록을 나눠서 보냅니다. 여는 동안 링크로 바뀐 파일은 보내지 않습니다. 압축을 시작한 뒤의 오류 응답은 압축하지 않습니다. 닫힌 이벤트 스트림을 다음 구독 때 정리합니다. IP 주소가 아닌 `X-Forwarded-For` 값은 무시합니다.
+
+### 추가
+
+- `WebSocket.queueText`, `queueBinary`, `abort`, `WebSocketHandler.sendTimeout`, `maxQueuedBytes`, `UpgradedConnection.setWriteTimeout`, `getWriteTimeout`, `closeAfter`
+- 서버 옵션 `minResponseRate`, `maxUpgradedConnectionsPerAddress`
+- `StaticFileHandler.serveHidden`, `ForwardedHeadersFilter.allowedHosts`, `AccessLogFilter.logQuery`, `Router.strictTrailingSlash`, `SessionFilter.maxLifetime`
+
+### 확인이 필요한 동작 변경
+
+- `StaticFileHandler`는 `.`으로 시작하는 이름(`/.well-known/` 제외)과 `/file.txt/`에 404로 답합니다. 숨김 파일을 서빙하려면 `serveHidden(true)`를 사용하세요.
+- 클라이언트 주소 하나는 `maxUpgradedConnections`의 절반(최소 8개, 기본 설정에서 8개)까지 쓸 수 있습니다. 리버스 프록시 뒤에서는 `maxUpgradedConnectionsPerAddress`를 올리세요.
+- `CsrfFilter`는 GET, HEAD, OPTIONS, TRACE, PROPFIND, REPORT, SEARCH를 뺀 모든 메서드를 검사합니다.
+- `Session.rotate`는 CSRF 토큰도 새로 만들며, 그사이 세션이 무효화됐으면 `IllegalStateException`을 던집니다.
+- `WebSocket.close`는 보낼 수 없는 코드에 `IllegalArgumentException`을 던집니다.
+- `outputBufferBytes`는 256 이상이어야 합니다.
+
+의존성은 추가하지 않았습니다. Java 8 바이트코드와 Android API 21 API 검사를 유지하며, Android 실기기 검증은 아직 진행 전입니다. 업로드·프록시·인터넷 노출 설정은 사용 가이드를 참고하세요. 모든 JAR에 BSD 3-Clause 및 원본 NanoHttpd 고지를 포함합니다.
+
 ## 3.1.1 - 2026-10-29
 
 ## English

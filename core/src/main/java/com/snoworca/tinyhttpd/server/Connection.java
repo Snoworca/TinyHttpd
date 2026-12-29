@@ -2,6 +2,7 @@ package com.snoworca.tinyhttpd.server;
 
 import java.io.IOException;
 import java.io.OutputStream;
+import java.net.InetAddress;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.util.List;
@@ -42,6 +43,9 @@ final class Connection {
     /** The plain socket from accept; closing it unblocks I/O on a TLS socket layered on it. */
     final Socket raw;
 
+    /** The client address, kept because Android 5.0-6.0 sockets forget it once closed. */
+    final InetAddress remoteAddress;
+
     /** The socket used for I/O: {@link #raw} or a TLS socket over it. */
     Socket socket;
 
@@ -56,12 +60,38 @@ final class Connection {
     /** Changed only by CAS when leaving IDLE, so a worker and an evicting thread cannot both win. */
     final AtomicInteger phase = new AtomicInteger(IDLE);
 
-    volatile long phaseSince = System.currentTimeMillis();
+    volatile long phaseSince = MonotonicClock.millis();
 
     /** Start of the current socket write, 0 when not writing; the watchdog closes stalled writes. */
     volatile long writeSince;
 
     volatile boolean writeTimedOut;
+
+    /** Longest single write set for this connection, or 0 for the server's current writeTimeout. */
+    volatile int ownWriteTimeout;
+
+    /** When the watchdog closes this upgraded connection, 0 for never. */
+    volatile long closeAt;
+
+    /**
+     * When the socket read in progress must have returned, 0 when not reading. SO_TIMEOUT restarts with every byte of
+     * a partial TLS record, so the watchdog closes a read that outlives its timeout.
+     */
+    private volatile long readDeadline;
+
+    volatile boolean readTimedOut;
+
+    /** Slack before the watchdog acts, so that SO_TIMEOUT normally fires first. */
+    static final long READ_DEADLINE_SLACK_MS = 1000;
+
+    /**
+     * A body read from TLS may take at least this long, even with a shorter bodyReadTimeout: it returns only once a
+     * whole record (up to 16 KB) has arrived, which this allows at 1 KB/s.
+     */
+    static final int TLS_RECORD_MS = 16000;
+
+    /** Extra slack for upgraded connections, whose timeout is a ping interval rather than a limit. */
+    static final long UPGRADED_READ_SLACK_MS = 30000;
 
     /** A socket write failed; nothing more is written, not even TLS close_notify (P2-05, P7-06). */
     private boolean writeFailed;
@@ -94,6 +124,11 @@ final class Connection {
 
     private long bodyBytes;
 
+    /** Time blocked in writes of this response, and the bytes written, for {@code minResponseRate}. */
+    private long writeWaitMillis;
+
+    private long writtenBytes;
+
     /** Waiting on body bytes is free up to this much in total; then {@code minRequestBodyRate} applies. */
     static final long BODY_RATE_GRACE_MS = 5000;
 
@@ -105,6 +140,7 @@ final class Connection {
         this.listener = listener;
         this.cfg = server.config;
         this.raw = raw;
+        this.remoteAddress = raw.getInetAddress();
         this.socket = raw;
         this.worker = worker;
     }
@@ -114,8 +150,8 @@ final class Connection {
     }
 
     void setPhase(int p) {
+        phaseSince = MonotonicClock.millis(); // before the phase: the watchdog must not pair it with an old time
         phase.set(p);
-        phaseSince = System.currentTimeMillis();
     }
 
     void run() {
@@ -159,14 +195,14 @@ final class Connection {
                     return;
                 }
             }
+            long now = MonotonicClock.millis();
+            phaseSince = now;
             if (!phase.compareAndSet(IDLE, READING_HEADERS)) {
                 // Closed while idle (closeIdle): the request that raced the close is not processed, the client
                 // retries it. Send FIN (and close_notify) and read the request away so closing sends no reset.
                 lingerClose();
                 return;
             }
-            long now = System.currentTimeMillis();
-            phaseSince = now;
             deadline = now + cfg.getHeaderTimeout();
             Exchange ex = new Exchange(this);
             if (socket != raw) {
@@ -190,6 +226,8 @@ final class Connection {
             requestCount++;
             bodyWaitMillis = 0;
             bodyBytes = 0;
+            writeWaitMillis = 0;
+            writtenBytes = 0;
             server.requests.incrementAndGet();
             setPhase(HANDLING);
             ExchangeResponse res = new ExchangeResponse(this, ex);
@@ -241,7 +279,7 @@ final class Connection {
         if (p == CLOSING || !phase.compareAndSet(p, IDLE)) {
             return false;
         }
-        phaseSince = System.currentTimeMillis();
+        phaseSince = MonotonicClock.millis();
         if (server.isStopping()) {
             return false;
         }
@@ -251,6 +289,7 @@ final class Connection {
     /** Sets the socket timeout for the read about to block, from the current phase. */
     void beforeRead() throws IOException {
         int t;
+        long slack = READ_DEADLINE_SLACK_MS;
         switch (phase.get()) {
             case IDLE:
                 t = server.isUnderLoad() ? cfg.getIdleTimeoutUnderLoad() : cfg.getIdleTimeout();
@@ -258,7 +297,7 @@ final class Connection {
             case READING_HEADERS:
             case LINGERING:
             case HANDSHAKING:
-                long left = deadline - System.currentTimeMillis();
+                long left = deadline - MonotonicClock.millis();
                 if (left <= 0) {
                     throw new SocketTimeoutException("deadline passed");
                 }
@@ -267,6 +306,7 @@ final class Connection {
             case UPGRADED:
                 Upgraded u = upgraded;
                 t = u != null ? u.readTimeout : 0;
+                slack = UPGRADED_READ_SLACK_MS;
                 break;
             default:
                 t = cfg.getBodyReadTimeout();
@@ -282,6 +322,44 @@ final class Connection {
             socket.setSoTimeout(t);
             soTimeout = t;
         }
+        long longest = t;
+        if (t > 0 && socket != raw && readingBody()) {
+            longest = Math.max(cfg.getBodyReadTimeout(), TLS_RECORD_MS);
+        }
+        readDeadline = t > 0 ? MonotonicClock.millis() + longest + slack : 0;
+    }
+
+    void afterRead() {
+        readDeadline = 0;
+    }
+
+    int writeTimeout() {
+        int own = ownWriteTimeout;
+        return own != 0 ? own : cfg.getWriteTimeout();
+    }
+
+    /** @return a timeout if the watchdog ended the read, else {@code e} */
+    IOException readFailure(IOException e) {
+        return readTimedOut ? new SocketTimeoutException("read timed out") : e;
+    }
+
+    /** Called by the watchdog: closes a read or write that outlived its timeout. @return true if it did */
+    boolean abortOverdueIo(long now) {
+        long ws = writeSince;
+        if (ws != 0 && now - ws > writeTimeout()) {
+            server.writeTimeouts.incrementAndGet();
+            writeTimedOut = true;
+            abortSocket();
+            return true;
+        }
+        long rd = readDeadline;
+        long end = closeAt;
+        if ((rd != 0 && now > rd) || (end != 0 && now > end)) {
+            readTimedOut = true;
+            abortSocket();
+            return true;
+        }
+        return false;
     }
 
     boolean readingBody() {
@@ -310,10 +388,11 @@ final class Connection {
         if (writeFailed) {
             throw new IOException("an earlier write failed");
         }
-        writeSince = System.currentTimeMillis();
+        writeSince = MonotonicClock.millis();
         try {
+            server.socketWrites.incrementAndGet(); // before the write: a client that saw the response sees the count
             out.write(b, off, len);
-            server.socketWrites.incrementAndGet();
+            checkResponseRate(len, MonotonicClock.millis() - writeSince);
         } catch (IOException e) {
             writeFailed = true;
             if (writeTimedOut) {
@@ -325,8 +404,23 @@ final class Connection {
         }
     }
 
+    /** Fails the response once the client takes it slower than {@code minResponseRate}. */
+    private void checkResponseRate(int len, long waitedMillis) throws SocketTimeoutException {
+        int rate = cfg.getMinResponseRate();
+        if (rate == 0 || phase.get() != HANDLING) {
+            return;
+        }
+        writeWaitMillis += waitedMillis;
+        writtenBytes += len;
+        if (writeWaitMillis > BODY_RATE_GRACE_MS && writtenBytes * 1000 < (long) rate * writeWaitMillis) {
+            server.writeTimeouts.incrementAndGet();
+            writeTimedOut = true;
+            throw new SocketTimeoutException("response taken slower than " + rate + " B/s");
+        }
+    }
+
     void flushSocket() throws IOException {
-        writeSince = System.currentTimeMillis();
+        writeSince = MonotonicClock.millis();
         try {
             out.flush();
         } catch (IOException e) {
@@ -452,7 +546,7 @@ final class Connection {
      */
     void lingerClose() {
         setPhase(LINGERING);
-        deadline = System.currentTimeMillis() + cfg.getLingerTimeout();
+        deadline = MonotonicClock.millis() + cfg.getLingerTimeout();
         try {
             if (isSecure()) {
                 if (!Tls.closeOutbound(this) && endsByClose) {
@@ -474,7 +568,7 @@ final class Connection {
     private void close() {
         phase.set(CLOSING);
         if (socket != raw && !writeFailed) {
-            writeSince = System.currentTimeMillis(); // close_notify is a write the watchdog may need to abort
+            writeSince = MonotonicClock.millis(); // close_notify is a write the watchdog may need to abort
             HttpServer.closeQuietly(socket);
         }
         HttpServer.closeQuietly(raw);
@@ -514,7 +608,7 @@ final class Connection {
      * {@link #closeIfGraceOver} aborts the socket if the worker does not finish.
      */
     void closeIdle() {
-        closeRequestedAt = System.currentTimeMillis();
+        closeRequestedAt = MonotonicClock.millis();
         if (hasPendingInput()) {
             return;
         }

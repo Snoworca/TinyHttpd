@@ -1,6 +1,6 @@
 [English](en.md) | [한국어](ko.md) | [README](../../README.md)
 
-# TinyHttpd 3.1.1 user guide
+# TinyHttpd 3.2.0 user guide
 
 Build a local HTTP service, then add forms, file transfer, SSE, WebSocket, sessions, and TLS. This guide targets Java developers embedding TinyHttpd in JVM or Android applications. Commands use Bash on macOS/Linux; JDK 17 and an internet connection are required for the walkthrough. The library uses Java 8 bytecode and checks its platform APIs against Android API 21. Physical-device validation remains pending.
 
@@ -8,7 +8,7 @@ TinyHttpd independently continues NanoHttpd from development commit `efb2ebf` (`
 
 ## 1. Install and choose modules
 
-All coordinates use group `com.snoworca` and version `3.1.1` on Maven Central. Optional modules bring the core transitively. The walkthrough uses all five; a minimal server needs only `tinyhttpd-core`.
+All coordinates use group `com.snoworca` and version `3.2.0` on Maven Central. Optional modules bring the core transitively. The walkthrough uses all five; a minimal server needs only `tinyhttpd-core`.
 
 | Module | Provides |
 |---|---|
@@ -38,11 +38,11 @@ repositories {
 }
 
 dependencies {
-    implementation 'com.snoworca:tinyhttpd-core:3.1.1'
-    implementation 'com.snoworca:tinyhttpd-router:3.1.1'
-    implementation 'com.snoworca:tinyhttpd-webserver:3.1.1'
-    implementation 'com.snoworca:tinyhttpd-websocket:3.1.1'
-    implementation 'com.snoworca:tinyhttpd-session:3.1.1'
+    implementation 'com.snoworca:tinyhttpd-core:3.2.0'
+    implementation 'com.snoworca:tinyhttpd-router:3.2.0'
+    implementation 'com.snoworca:tinyhttpd-webserver:3.2.0'
+    implementation 'com.snoworca:tinyhttpd-websocket:3.2.0'
+    implementation 'com.snoworca:tinyhttpd-session:3.2.0'
 }
 
 java {
@@ -258,6 +258,13 @@ curl --fail -H 'Origin: http://127.0.0.1:8080' \
 
 Never use a client-supplied filename directly as a path. `getSubmittedFileName()` provides a sanitized name for inspection, while your application still chooses the destination.
 
+### Serve uploads, hidden files, and links safely
+
+- **Uploads on the same origin**: a file someone uploaded can be an HTML or SVG page. Serve such a root with `new StaticFileHandler(dir).untrustedContent(true)`: risky types become downloads and every response carries `Content-Security-Policy: sandbox`. Without it, an uploaded page runs scripts with your users' sessions.
+- **Hidden names**: since 3.2.0 names starting with `.` answer 404 (`/.well-known/` excepted), so `.git` or `.env` left in the root stays private. `serveHidden(true)` restores the old behavior.
+- **Symbolic links**: links leading outside the root are refused. The check cannot be atomic on Android API 21, so do not let untrusted local users create links inside a served root. On Java 8 also start the JVM with `-Dsun.io.useCanonCaches=false`, because it caches resolved paths for up to 30 seconds.
+- **Path rules in filters**: file systems on Android shared storage, macOS and Windows ignore case, so `/secret.TXT` opens `Secret.txt`. Protect a directory by not serving it, not by comparing path strings.
+
 ## 5. SSE, WebSocket, and sessions
 
 The SSE endpoint sends one event and closes intentionally:
@@ -279,6 +286,8 @@ socket.onmessage = event => console.log(event.data); // hello
 ```
 
 WebSocket callbacks run on the connection's reading thread. Slow callbacks delay reads and pong replies. Do not accept every Origin just to bypass browser checks; configure the intended allowed origins.
+
+To send one message to many connections, use `ws.queueText(...)` or `ws.queueBinary(...)`. They return at once, and a peer that reads too slowly is dropped when its queue passes `WebSocketHandler.maxQueuedBytes` (256 KiB). `sendText` and `sendBinary` wait for the peer, up to `WebSocketHandler.sendTimeout`. `ws.abort()` drops a connection immediately. One client address may hold half of `maxUpgradedConnections`, but at least 8; behind a reverse proxy, raise `maxUpgradedConnectionsPerAddress`.
 
 `SessionFilter` runs before `CsrfFilter`. Sessions are in memory and created only when requested. This endpoint returns a token for the current session; the cookie must accompany later token-authenticated requests:
 
@@ -307,6 +316,14 @@ Builder timeout setters use milliseconds. Use `TinyHttpd.UNLIMITED` or `UNLIMITE
 The builder normally creates daemon threads. This JVM program uses `daemon(false)` to keep the process alive. `start()` binds on the calling thread; `stop()` waits for the configured shutdown grace and may block. Start/stop on a lifecycle executor in UI applications and call stop when the host is finished. Memory consumption and throughput depend on configuration and platform; see [measurement notes](../research/baseline.md).
 
 `Response.abort()` cancels the active transport immediately, including GET and HEAD, without fabricating an error response or completing a chunked body. It is thread safe and can wake a blocked writer. Writes and flushes through either the body stream or Writer fail after cancellation; a completed response cannot cancel a subsequent request on a reused connection. `ResponseWrapper` forwards cancellation. The default on a legacy custom Response throws UnsupportedOperationException.
+
+### Servers reachable from the Internet or behind a proxy
+
+- Set `minRequestBodyRate(240)` and `minResponseRate(240)`. Both are off by default; they disconnect clients that send or read a trickle to hold a worker.
+- Behind a reverse proxy, install `new ForwardedHeadersFilter("<proxy address>").allowedHosts("nas.example.com")` as the first filter. The built-in host check sees only the `Host` header the proxy sends; `allowedHosts` applies the same rule to `X-Forwarded-Host`. Have the proxy overwrite client-supplied `X-Forwarded-*` headers. All clients share the proxy's address, so raise `maxConnectionsPerAddress` too.
+- The access log contains query strings. If your URLs carry tokens, use `new AccessLogFilter().logQuery(false)`.
+- `Router` matches `/admin/` to the route `/admin`, while `getPath()` keeps the slash. If a filter guards routes by path, use `strictTrailingSlash(true)`.
+- Sessions end after 30 minutes without a request. `SessionFilter.maxLifetime(millis)` also limits sessions that stay active. `Session.rotate` issues a new CSRF token as well as a new ID, so send the new token to the page.
 
 ## 7. Enable HTTPS
 
@@ -385,7 +402,7 @@ If an Android app is also an HTTP client, its cleartext/TLS policy is separate f
 
 ## 9. Migrate from NanoHttpd
 
-| NanoHttpd pattern | TinyHttpd 3.1.1 |
+| NanoHttpd pattern | TinyHttpd 3.2.0 |
 |---|---|
 | Subclass the server and override `serve(...)` | Build `TinyHttpd` with a `Handler`, optionally a `Router` |
 | `newFixedLengthResponse(...)` | Set status/type, then write to `Response.getWriter()` or `getOutputStream()` |
@@ -394,7 +411,7 @@ If an Android app is also an HTTP client, its cleartext/TLS policy is separate f
 | Intercept requests | Register `Filter` implementations and call `chain.doFilter(...)` to continue |
 | Whole-file buffering | `StaticFileHandler`, `FileResponses.serve(...)`, or `Response.sendFile(...)` |
 
-The core is not a Servlet container and does not require a servlet JAR. See [Servlet API differences](../api/servlet-differences.en.md) for request parameters, charset defaults, and unavailable container features. Version 3.1.1 belongs to TinyHttpd and does not claim to be an upstream NanoHttpd release.
+The core is not a Servlet container and does not require a servlet JAR. See [Servlet API differences](../api/servlet-differences.en.md) for request parameters, charset defaults, and unavailable container features. Version 3.2.0 belongs to TinyHttpd and does not claim to be an upstream NanoHttpd release.
 
 ## 10. Troubleshoot and redistribute
 

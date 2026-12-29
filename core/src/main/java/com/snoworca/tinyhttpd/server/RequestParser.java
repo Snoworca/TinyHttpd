@@ -28,6 +28,10 @@ final class RequestParser {
         if (!hosts.isEmpty() && !validHost(hosts.get(0))) {
             throw new ParseError(400, "invalid Host");
         }
+        if (ex.targetHost != null && !hosts.isEmpty()) {
+            // RFC 9112 3.2.2: the target's host replaces Host, so no code can act on a header that contradicts it.
+            ex.headerValues.set(indexOf(ex.headerNames, "Host"), ex.targetHost);
+        }
         if (ex.path == null && cfg.requestTargetPolicy == RequestTargetPolicy.STRICT) {
             throw new ParseError(400, "invalid path");
         }
@@ -75,7 +79,7 @@ final class RequestParser {
             int q = target.indexOf('?', hostStart);
             int hostEnd = slash < 0 ? (q < 0 ? target.length() : q) : (q >= 0 && q < slash ? q : slash);
             String host = target.substring(hostStart, hostEnd);
-            if (host.isEmpty() || host.indexOf('@') >= 0) {
+            if (host.isEmpty() || !validHost(host)) {
                 throw new ParseError(400, "invalid authority");
             }
             ex.targetHost = host;
@@ -184,7 +188,7 @@ final class RequestParser {
             }
             for (int i = vs; i < ve; i++) {
                 char c = line.charAt(i);
-                if (c == 0 || c == '\r' || c == '\n') {
+                if (c < 0x20 && c != '\t' || c == 0x7f) {
                     throw new ParseError(400, "invalid header value");
                 }
             }
@@ -208,7 +212,12 @@ final class RequestParser {
             for (String v : te) {
                 all.append(all.length() == 0 ? "" : ",").append(v);
             }
-            String[] codings = all.toString().split(",");
+            String[] codings = all.toString().split(",", -1);
+            for (String coding : codings) {
+                if (coding.trim().isEmpty()) {
+                    throw new ParseError(400, "empty transfer coding");
+                }
+            }
             String last = codings[codings.length - 1].trim();
             if (!"chunked".equalsIgnoreCase(last)) {
                 throw new ParseError(400, "last transfer coding is not chunked");
@@ -257,6 +266,14 @@ final class RequestParser {
             n = n * 10 + (c - '0');
         }
         return n;
+    }
+
+    private static int indexOf(List<String> names, String name) {
+        int i = 0;
+        while (!names.get(i).equalsIgnoreCase(name)) {
+            i++;
+        }
+        return i;
     }
 
     private static boolean isDigit(char c) {

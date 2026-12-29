@@ -49,14 +49,16 @@
 | 요청 바디 | `maxRequestBodyBytes`(전역, 선택, CL과 chunked 모두). 지정하지 않으면 핸들러가 `readForm`/`MultipartLimits`로 정한다 | 없음 | 413 | RS-23, RQ-28, IO-06, IO-12 |
 | 미소비 바디 | `maxDrainBytes` | 64 KB | 닫기 | RQ-17 |
 | 바디 전송률(느린 POST) | `minRequestBodyRate`(클라이언트를 기다린 시간만 계산, 5 s 유예) | 0(끔). 인터넷 노출 시 240 B/s 권장 | 408 | ReviewDefectsTest |
+| 응답 전송률(느린 읽기) | `minResponseRate`(쓰기가 막힌 시간만 계산, 5 s 유예) | 0(끔). 인터넷 노출 시 240 B/s 권장 | 닫기 | SecurityHardeningTest |
 | 청크 크기 줄 / trailer | `maxChunkSizeLineBytes` / `maxTrailerBytes` | 1 KB / 8 KB | 400 | RQ-14, 15 |
-| form 바디 | `readForm(maxBytes)` | 호출자 | 413 | IO-12 |
+| form 바디 / 필드 수 | `readForm(maxBytes)` / 고정 | 호출자 / 10,000 | 413 | IO-12, SecurityAuditTest |
 | multipart 파트 수 / 크기 / 헤더 | `MultipartLimits` | 호출자 | 413 | IO-05, 06 |
 | 연결당 요청 수 | `maxRequestsPerConnection` | 1000 | close | RS-16 |
 | SSE 스트림 / 대기열 | `maxEventStreams` / `eventQueue*` | 64 / 64개·64 KB | 503 / 닫기 | SSE-06, 08 |
 | WebSocket 연결 / 프레임 / 메시지 | `maxUpgradedConnections` / `maxFramePayloadBytes` / `maxMessageBytes` | 16 / 1 MB / 1 MB | 503 / 1009 | MOD-16, 19 |
+| 주소별 WebSocket 연결 | `maxUpgradedConnectionsPerAddress` | `maxUpgradedConnections`의 절반, 최소 8 | 503 | WebSocketSecurityTest |
 | 장수명 연결 스레드 | `maxEventStreams + maxUpgradedConnections` | 80 | 503 | SSE-08, MOD-19 |
-| 세션 수 / 주소별 | `maxSessions` / `maxSessionsPerAddress` | 1000 / 50 | 미인증 세션 제거 / 거부 | MOD-23, MOD-24 |
+| 세션 수 / 주소별 | `maxSessions` / `maxSessionsPerAddress` | 1000 / 50 | 미인증 세션 제거, 모두 인증됐으면 503(둘 다 같음) | MOD-23, MOD-24 |
 | TLS 핸드셰이크 시간 | `handshakeTimeout` | 10 s | 닫기 | TLS-05 |
 | `sendFile` 복사 버퍼 | 공유 풀 | 64 KB × 8 | 출력 버퍼 사용 | IO-31 |
 

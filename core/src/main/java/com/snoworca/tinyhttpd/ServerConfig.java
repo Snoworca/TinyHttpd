@@ -67,6 +67,7 @@ public final class ServerConfig {
     private volatile int headerTimeout;
     private volatile int bodyReadTimeout;
     private volatile int minRequestBodyRate;
+    private volatile int minResponseRate;
     private volatile int writeTimeout;
     private volatile int queueWaitTimeout;
     private volatile int workerKeepAlive;
@@ -82,6 +83,7 @@ public final class ServerConfig {
     public final int eventQueueEvents;
     public final int eventQueueBytes;
     private volatile int maxUpgradedConnections;
+    private final int maxUpgradedConnectionsPerAddress;
 
     ServerConfig(TinyHttpd.Builder b) {
         List<Listener> ls = new ArrayList<Listener>();
@@ -125,6 +127,7 @@ public final class ServerConfig {
         headerTimeout = b.headerTimeout;
         bodyReadTimeout = b.bodyReadTimeout;
         minRequestBodyRate = b.minRequestBodyRate;
+        minResponseRate = b.minResponseRate;
         writeTimeout = b.writeTimeout;
         queueWaitTimeout = b.queueWaitTimeout;
         workerKeepAlive = b.workerKeepAlive;
@@ -138,6 +141,7 @@ public final class ServerConfig {
         eventQueueEvents = b.eventQueueEvents;
         eventQueueBytes = b.eventQueueBytes;
         maxUpgradedConnections = b.maxUpgradedConnections;
+        maxUpgradedConnectionsPerAddress = b.maxUpgradedConnectionsPerAddress;
     }
 
     /** @return request body limit (413), -1 for none */
@@ -157,6 +161,11 @@ public final class ServerConfig {
     /** @return the current {@code minRequestBodyRate}; see {@link TinyHttpd.Builder#minRequestBodyRate(int)} */
     public int getMinRequestBodyRate() {
         return minRequestBodyRate;
+    }
+
+    /** @return the current {@code minResponseRate}; see {@link TinyHttpd.Builder#minResponseRate(int)} */
+    public int getMinResponseRate() {
+        return minResponseRate;
     }
 
     /** @return the current {@code bodyReadTimeout}; see {@link TinyHttpd.Builder#bodyReadTimeout(int)} */
@@ -219,6 +228,15 @@ public final class ServerConfig {
         return maxUpgradedConnections;
     }
 
+    /**
+     * @return the limit in effect, following {@code maxUpgradedConnections} unless set; see
+     *         {@link TinyHttpd.Builder#maxUpgradedConnectionsPerAddress(int)}
+     */
+    public int getMaxUpgradedConnectionsPerAddress() {
+        return maxUpgradedConnectionsPerAddress > 0 ? maxUpgradedConnectionsPerAddress
+                : Math.max(8, maxUpgradedConnections / 2);
+    }
+
     /** Applies a runtime change made through {@link TinyHttpd}; values are validated there. */
     void set(String name, int value) {
         if ("headerTimeout".equals(name)) {
@@ -227,6 +245,8 @@ public final class ServerConfig {
             bodyReadTimeout = value;
         } else if ("minRequestBodyRate".equals(name)) {
             minRequestBodyRate = value;
+        } else if ("minResponseRate".equals(name)) {
+            minResponseRate = value;
         } else if ("writeTimeout".equals(name)) {
             writeTimeout = value;
         } else if ("idleTimeout".equals(name)) {

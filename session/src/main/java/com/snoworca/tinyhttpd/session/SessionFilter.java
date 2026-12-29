@@ -14,7 +14,8 @@ import com.snoworca.tinyhttpd.http.Response;
  * Finds the request's session from its cookie ({@code TSESSIONID}, {@code HttpOnly}, {@code SameSite=Lax},
  * {@code Secure} over TLS). Sessions expire after {@code maxInactive}; expired ones are swept on access and every
  * {@code cleanupInterval} without a thread. When {@code maxSessions} is reached, expired sessions go first, then the
- * least recently used unauthenticated one; if every session is authenticated, creation fails with 503.
+ * least recently used unauthenticated one; if every session is authenticated, creation fails with 503. The same
+ * holds for one address's sessions at {@code maxSessionsPerAddress}.
  */
 public final class SessionFilter implements Filter {
 
@@ -25,6 +26,8 @@ public final class SessionFilter implements Filter {
     private String cookieName = "TSESSIONID";
 
     private long maxInactiveMillis = 30 * 60 * 1000L;
+
+    private long maxLifetimeMillis = TinyHttpd.UNLIMITED_LONG;
 
     private int maxSessions = 1000;
 
@@ -57,6 +60,13 @@ public final class SessionFilter implements Filter {
         return this;
     }
 
+    /** @param millis time from creation to expiry however active the session is (default
+     *        {@link TinyHttpd#UNLIMITED_LONG}: none) @return this filter */
+    public SessionFilter maxLifetime(long millis) {
+        this.maxLifetimeMillis = millis;
+        return this;
+    }
+
     /** @param n most sessions (default 1000), {@link TinyHttpd#UNLIMITED} for none @return this filter */
     public SessionFilter maxSessions(int n) {
         this.maxSessions = n;
@@ -81,57 +91,79 @@ public final class SessionFilter implements Filter {
         long now = System.currentTimeMillis();
         if (now - lastCleanup > cleanupIntervalMillis) {
             lastCleanup = now;
-            sweep(now);
+            sweep();
         }
         req.setAttribute(ATTRIBUTE, this);
         for (Cookie c : req.getCookies()) {
             if (c.getName().equals(cookieName)) {
                 Session s = store.find(c.getValue());
-                if (s != null && now - s.lastAccess > maxInactiveMillis) {
+                if (s != null && isExpired(s)) {
                     store.remove(s.id);
                     s = null;
                 }
                 if (s != null) {
-                    s.lastAccess = now;
+                    s.touch();
                     req.setAttribute(Session.ATTRIBUTE, s);
                     break;
                 }
             }
         }
-        chain.doFilter(req, res);
+        try {
+            chain.doFilter(req, res);
+        } finally {
+            keepIfAuthenticated(Session.get(req));
+        }
     }
 
-    private void sweep(long now) {
+    /** A session may be evicted as anonymous while the request that logs it in still runs. */
+    private synchronized void keepIfAuthenticated(Session s) {
+        if (s != null && s.authenticated && !s.invalidated && store.find(s.id) == null) {
+            store.save(s);
+        }
+    }
+
+    private boolean isExpired(Session s) {
+        return s.isExpired(maxInactiveMillis, maxLifetimeMillis);
+    }
+
+    private void sweep() {
         for (Session s : store.all()) {
-            if (now - s.lastAccess > maxInactiveMillis) {
+            if (isExpired(s)) {
                 store.remove(s.id);
             }
         }
     }
 
     synchronized Session createSession(Request req, Response res) throws HttpException {
-        long now = System.currentTimeMillis();
         String address = req.getRemoteAddr();
         int total = 0;
         int fromAddress = 0;
         Session lru = null;
+        Session lruFromAddress = null;
         for (Session s : store.all()) {
-            if (now - s.lastAccess > maxInactiveMillis) {
+            if (isExpired(s)) {
                 store.remove(s.id);
                 continue;
             }
             total++;
-            if (s.address.equals(address)) {
+            boolean sameAddress = s.address.equals(address);
+            if (sameAddress) {
                 fromAddress++;
             }
-            if (!s.authenticated && (lru == null || s.lastAccess < lru.lastAccess)) {
-                lru = s;
+            if (!s.authenticated) {
+                lru = older(lru, s);
+                if (sameAddress) {
+                    lruFromAddress = older(lruFromAddress, s);
+                }
             }
         }
         if (fromAddress >= maxSessionsPerAddress) {
-            throw new HttpException(503, "too many sessions from this address");
-        }
-        if (total >= maxSessions) {
+            // Anonymous sessions cost nothing to make: they must not keep others behind the same NAT from logging in.
+            if (lruFromAddress == null) {
+                throw new HttpException(503, "too many sessions from this address");
+            }
+            store.remove(lruFromAddress.id);
+        } else if (total >= maxSessions) {
             if (lru == null) {
                 throw new HttpException(503, "session store full");
             }
@@ -143,14 +175,23 @@ public final class SessionFilter implements Filter {
         return s;
     }
 
+    /** @return the one used longer ago; {@code a} may be null */
+    private static Session older(Session a, Session b) {
+        return a == null || b.lastAccess < a.lastAccess ? b : a;
+    }
+
     synchronized void rotate(Session s, Request req, Response res) {
+        if (s.invalidated) {
+            throw new IllegalStateException("session was invalidated"); // by a logout that ran during this request
+        }
         store.remove(s.id);
-        s.id = Session.newId();
+        s.renew();
         store.save(s);
         setCookie(s, req, res, -1);
     }
 
     synchronized void invalidate(Session s, Request req, Response res) {
+        s.invalidated = true;
         store.remove(s.id);
         setCookie(s, req, res, 0);
     }

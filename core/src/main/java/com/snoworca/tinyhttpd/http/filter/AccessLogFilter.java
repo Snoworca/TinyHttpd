@@ -19,6 +19,8 @@ public final class AccessLogFilter implements Filter {
 
     private final Level level;
 
+    private volatile boolean logQuery = true;
+
     /** Logs at INFO to the {@code com.snoworca.tinyhttpd.access} logger. */
     public AccessLogFilter() {
         this(TinyLog.jul("com.snoworca.tinyhttpd.access"), Level.INFO);
@@ -31,6 +33,15 @@ public final class AccessLogFilter implements Filter {
     public AccessLogFilter(TinyLog log, Level level) {
         this.log = log;
         this.level = level;
+    }
+
+    /**
+     * @param enabled false leaves query strings out, for applications that receive tokens there (default true)
+     * @return this filter
+     */
+    public AccessLogFilter logQuery(boolean enabled) {
+        logQuery = enabled;
+        return this;
     }
 
     @Override
@@ -84,9 +95,9 @@ public final class AccessLogFilter implements Filter {
             status = Integer.toString(e.getStatus());
             throw e;
         } finally {
-            String q = request.getQueryString();
-            log.log(level, request.getRemoteAddr() + " \"" + request.getMethod() + " " + request.getRequestURI()
-                    + (q != null ? "?" + q : "") + " " + request.getProtocol() + "\" " + status + " " + bytes[0] + " "
+            String q = logQuery ? request.getQueryString() : null;
+            log.log(level, request.getRemoteAddr() + " \"" + request.getMethod() + " "
+                    + (request.getRequestURI() + (q != null ? "?" + q : "")).replace("\"", "%22") + " " + request.getProtocol() + "\" " + status + " " + bytes[0] + " "
                     + (System.nanoTime() - start) / 1000000 + "ms", null);
         }
     }

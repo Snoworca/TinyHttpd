@@ -119,10 +119,10 @@ abstract class BodyInput extends InputStream {
         }
         byte[] scratch = new byte[(int) Math.min(4095, max) + 1]; // min(4096, max + 1) without overflow at MAX
         long budget = max;
-        long deadline = System.currentTimeMillis() + conn.cfg.getBodyReadTimeout();
+        long deadline = MonotonicClock.millis() + conn.cfg.getBodyReadTimeout();
         try {
             while (true) {
-                if (System.currentTimeMillis() > deadline) {
+                if (MonotonicClock.millis() > deadline) {
                     return false; // a client trickling the rest of the body must not hold the worker
                 }
                 int n = read(scratch, 0, (int) Math.min(scratch.length - 1, budget) + 1);
@@ -205,6 +205,12 @@ abstract class BodyInput extends InputStream {
 
         private boolean ended;
 
+        /** Chunk extension bytes so far: they are not body, so no body limit counts them. */
+        private long extensionBytes;
+
+        /** Extensions may be this much larger than the data (chunk signatures need some, padding attacks much more). */
+        private static final int EXTENSION_ALLOWANCE = 16 * 1024;
+
         Chunked(Connection conn, long limit, int maxSizeLine, int maxTrailer) {
             super(conn, limit);
             this.maxSizeLine = maxSizeLine;
@@ -257,6 +263,10 @@ abstract class BodyInput extends InputStream {
             int end = s.indexOf(';');
             if (end < 0) {
                 end = s.length();
+            }
+            extensionBytes += s.length() - end;
+            if (extensionBytes > EXTENSION_ALLOWANCE + consumed) {
+                throw new MalformedBodyException("chunk extensions too large");
             }
             while (end > 0 && (s.charAt(end - 1) == ' ' || s.charAt(end - 1) == '\t')) {
                 end--;

@@ -50,10 +50,15 @@ public final class GzipFilter implements Filter {
             return;
         }
         GzipResponse wrapped = new GzipResponse(response);
+        boolean done = false;
         try {
             chain.doFilter(request, wrapped);
             wrapped.finish();
+            done = true;
         } finally {
+            if (!done) {
+                wrapped.undo(); // the error page that follows is not compressed
+            }
             wrapped.release();
         }
     }
@@ -64,7 +69,7 @@ public final class GzipFilter implements Filter {
         }
         for (String part : acceptEncoding.split(",")) {
             String[] p = part.trim().split(";");
-            if (p[0].trim().equalsIgnoreCase("gzip")) {
+            if (p.length > 0 && p[0].trim().equalsIgnoreCase("gzip")) {
                 for (int i = 1; i < p.length; i++) {
                     String q = p[i].trim();
                     if (q.startsWith("q=")) {
@@ -101,6 +106,9 @@ public final class GzipFilter implements Filter {
         private final ByteArrayOutputStream head = new ByteArrayOutputStream(THRESHOLD);
 
         private OutputStream target;
+
+        /** The strong ETag replaced when compression started, else null. */
+        private String strongEtag;
 
         private Gzip gzip;
 
@@ -156,14 +164,54 @@ public final class GzipFilter implements Filter {
         @Override
         public void resetBuffer() {
             super.resetBuffer();
-            head.reset();
+            undo();
         }
 
         @Override
         public void reset() {
             super.reset();
-            head.reset();
+            undo();
             declaredLength = -1;
+        }
+
+        @Override
+        public void sendError(int status, String message) throws IOException {
+            undo();
+            passThrough = true;
+            super.sendError(status, message);
+        }
+
+        @Override
+        public void sendRedirect(String location) throws IOException {
+            undo();
+            passThrough = true;
+            super.sendRedirect(location);
+        }
+
+        @Override
+        public com.snoworca.tinyhttpd.http.UpgradedConnection upgrade(String protocol)
+                throws IOException, HttpException {
+            com.snoworca.tinyhttpd.http.UpgradedConnection c = super.upgrade(protocol);
+            passThrough = true;
+            return c;
+        }
+
+        /** Forgets the body and the decision to compress it, unless the header is already sent. */
+        void undo() {
+            if (isCommitted()) {
+                return;
+            }
+            head.reset();
+            target = null;
+            super.setHeader("Content-Length", null); // decide() sets it again unless it compresses
+            if (gzip != null) {
+                release();
+                gzip = null;
+                super.setHeader("Content-Encoding", null);
+                if (strongEtag != null && ("W/" + strongEtag).equals(getHeader("ETag"))) {
+                    super.setHeader("ETag", strongEtag);
+                }
+            }
         }
 
         @Override
@@ -252,6 +300,7 @@ public final class GzipFilter implements Filter {
                 r.addHeader("Vary", "Accept-Encoding");
                 String etag = r.getHeader("ETag");
                 if (etag != null && etag.startsWith("\"")) {
+                    strongEtag = etag;
                     r.setHeader("ETag", "W/" + etag);
                 }
                 gzip = new Gzip(r.getOutputStream());

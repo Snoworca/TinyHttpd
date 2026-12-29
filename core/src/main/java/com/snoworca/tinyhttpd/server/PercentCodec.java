@@ -145,14 +145,29 @@ public final class PercentCodec {
      * @return names to values in order of first appearance
      */
     public static Map<String, List<String>> parseForm(String s, Charset charset) {
+        return parseForm(s, charset, Integer.MAX_VALUE);
+    }
+
+    /** Like {@link #parseForm(String, Charset)}. @return null if there are more than {@code maxFields} pairs */
+    static Map<String, List<String>> parseForm(String s, Charset charset, int maxFields) {
         Map<String, List<String>> map = new LinkedHashMap<String, List<String>>();
         if (s == null || s.isEmpty()) {
             return map;
         }
-        for (String pair : s.split("&")) {
-            if (pair.isEmpty()) {
+        int fields = 0;
+        int next;
+        for (int start = 0; start < s.length(); start = next + 1) {
+            next = s.indexOf('&', start);
+            if (next < 0) {
+                next = s.length();
+            }
+            if (next == start) {
                 continue;
             }
+            if (++fields > maxFields) {
+                return null;
+            }
+            String pair = s.substring(start, next);
             int eq = pair.indexOf('=');
             String name = decodeForm(eq < 0 ? pair : pair.substring(0, eq), charset);
             String value = eq < 0 ? "" : decodeForm(pair.substring(eq + 1), charset);

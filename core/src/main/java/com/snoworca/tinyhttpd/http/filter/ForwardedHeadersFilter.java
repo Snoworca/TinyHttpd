@@ -17,15 +17,31 @@ import com.snoworca.tinyhttpd.http.Response;
  * Applies {@code X-Forwarded-For}, {@code X-Forwarded-Proto}, {@code X-Forwarded-Host} and {@code X-Forwarded-Port}
  * (server name and port, used for example by {@code CsrfFilter}'s origin check) only when the direct peer
  * is a trusted proxy. The client address is the rightmost {@code X-Forwarded-For} entry that is not a trusted proxy.
- * Headers from untrusted peers are ignored, so clients cannot spoof their address.
+ * Headers from untrusted peers are ignored, so clients cannot spoof their address; entries that are not IP addresses
+ * are never used. The server's own host check runs before this filter and sees only the {@code Host} header, so give
+ * the public names to {@link #allowedHosts} when the proxy accepts any host name.
  */
 public final class ForwardedHeadersFilter implements Filter {
 
     private final Set<String> trusted;
 
+    /** Checks forwarded hosts; null accepts any. */
+    private volatile HostAllowlistFilter hosts;
+
     /** @param trustedProxies proxy addresses as {@link Request#getRemoteAddr()} reports them */
     public ForwardedHeadersFilter(String... trustedProxies) {
         this.trusted = new HashSet<String>(Arrays.asList(trustedProxies));
+    }
+
+    /**
+     * Refuses other {@code X-Forwarded-Host} names with 421, like {@link HostAllowlistFilter} does for {@code Host}.
+     *
+     * @param names public host names; IP literals and {@code localhost} always pass
+     * @return this filter
+     */
+    public ForwardedHeadersFilter allowedHosts(String... names) {
+        hosts = new HostAllowlistFilter(names);
+        return this;
     }
 
     @Override
@@ -41,18 +57,25 @@ public final class ForwardedHeadersFilter implements Filter {
             String[] hops = xff.get(i).split(",");
             for (int j = hops.length - 1; j >= 0; j--) {
                 String hop = hops[j].trim();
-                if (!hop.isEmpty() && !trusted.contains(hop)) {
-                    client = hop;
+                if (hop.isEmpty() || trusted.contains(hop)) {
+                    continue;
+                }
+                String address = ipAddress(hop);
+                if (address == null || !trusted.contains(address)) {
+                    client = address; // null: the proxy's own address is more truthful than a made-up one
                     break outer;
                 }
             }
         }
         final String remote = client;
-        String proto = request.getHeader("X-Forwarded-Proto");
-        final String scheme = proto == null ? null : proto.trim().equalsIgnoreCase("https") ? "https"
-                : proto.trim().equalsIgnoreCase("http") ? "http" : null;
-        final String host = request.getHeader("X-Forwarded-Host");
-        final String port = request.getHeader("X-Forwarded-Port");
+        String proto = first(request.getHeader("X-Forwarded-Proto"));
+        final String scheme = "https".equalsIgnoreCase(proto) ? "https" : "http".equalsIgnoreCase(proto) ? "http" : null;
+        final String host = first(request.getHeader("X-Forwarded-Host"));
+        final String port = first(request.getHeader("X-Forwarded-Port"));
+        HostAllowlistFilter check = hosts;
+        if (check != null && host != null && !check.isAllowed(nameOf(host))) {
+            throw new HttpException(421, "forwarded host not allowed");
+        }
         chain.doFilter(new RequestWrapper(request) {
 
             @Override
@@ -72,12 +95,7 @@ public final class ForwardedHeadersFilter implements Filter {
 
             @Override
             public String getServerName() {
-                if (host == null) {
-                    return super.getServerName();
-                }
-                String h = firstHost(host);
-                int colon = h.lastIndexOf(':');
-                return colon > h.lastIndexOf(']') ? h.substring(0, colon) : h;
+                return host == null ? super.getServerName() : nameOf(host);
             }
 
             /** From the forwarded (else the own) Host, else X-Forwarded-Port, else the forwarded scheme's default. */
@@ -86,7 +104,7 @@ public final class ForwardedHeadersFilter implements Filter {
                 if (host == null && port == null && scheme == null) {
                     return super.getServerPort();
                 }
-                String authority = host != null ? firstHost(host) : getHeader("Host");
+                String authority = host != null ? host : getHeader("Host");
                 if (authority != null) {
                     String h = authority;
                     int colon = h.lastIndexOf(':');
@@ -97,7 +115,7 @@ public final class ForwardedHeadersFilter implements Filter {
                         }
                     }
                 }
-                int p = port != null ? parsePort(port.split(",")[0].trim()) : -1;
+                int p = port != null ? parsePort(port) : -1;
                 if (p > 0) {
                     return p;
                 }
@@ -106,8 +124,30 @@ public final class ForwardedHeadersFilter implements Filter {
         }, response);
     }
 
-    private static String firstHost(String header) {
-        return header.split(",")[0].trim();
+    /** @return the first element of a comma-separated header, or null if it is missing or empty */
+    private static String first(String header) {
+        if (header == null) {
+            return null;
+        }
+        int comma = header.indexOf(',');
+        String v = (comma < 0 ? header : header.substring(0, comma)).trim();
+        return v.isEmpty() ? null : v;
+    }
+
+    /** @return the authority without its port */
+    private static String nameOf(String authority) {
+        int colon = authority.lastIndexOf(':');
+        return colon > authority.lastIndexOf(']') ? authority.substring(0, colon) : authority;
+    }
+
+    /** @return the address of a hop, which some proxies write with a port or in brackets, or null if it is none */
+    private static String ipAddress(String hop) {
+        boolean bareV6 = !hop.startsWith("[") && hop.indexOf(':') != hop.lastIndexOf(':');
+        String h = bareV6 ? "[" + hop + "]" : nameOf(hop);
+        if (!HostAllowlistFilter.isIpLiteral(h)) {
+            return null;
+        }
+        return h.startsWith("[") ? h.substring(1, h.length() - 1) : h;
     }
 
     /** @return the port, or -1 unless 1-65535 in digits */

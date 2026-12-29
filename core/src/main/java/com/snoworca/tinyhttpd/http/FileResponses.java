@@ -21,7 +21,7 @@ public final class FileResponses {
     }
 
     /**
-     * Serves a file with {@link #serve(Request, Response, FileResource, String)}.
+     * Serves a file with {@link #serve(Request, Response, FileResource, String)}, or 404 if it is not a regular file.
      *
      * @param req request
      * @param res response
@@ -30,6 +30,10 @@ public final class FileResponses {
      * @throws IOException on failure
      */
     public static void serve(Request req, Response res, File file, String contentType) throws IOException {
+        if (!file.isFile()) {
+            res.sendError(404, "not found");
+            return;
+        }
         serve(req, res, FileResource.of(file), contentType);
     }
 

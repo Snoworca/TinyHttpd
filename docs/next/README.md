@@ -117,6 +117,9 @@ P4는 P1에서 만든 API 골격을 완성하는 단계다. 골격(인터페이�
 | `eventQueueEvents` / `eventQueueBytes` | 64개 / 64 KB | core 빌더 | P6 | 이 계획에서 정함 |
 | `handshakeTimeout` / TLS 세션 캐시 | 10 s / 128개, 3600 s (tls.md) | `TlsConfig` | P7 | core-analysis.md §2.3 |
 | `maxUpgradedConnections` | 16 | core 빌더 | P8 | servlet-api.md §5 |
+| `maxUpgradedConnectionsPerAddress` | `maxUpgradedConnections`의 절반, 최소 8 | core 빌더 | 3.2.0 | 주소 하나가 슬롯을 모두 차지하지 못하게 한다 |
+| `minResponseRate` | 0(끔) | core 빌더 | 3.2.0 | `minRequestBodyRate`와 같은 방식 |
+| `sendTimeout` / `maxQueuedBytes` | `writeTimeout` / 256 KB | `WebSocketHandler` | 3.2.0 | 느린 상대가 방송을 막지 못하게 한다 |
 | `maxFramePayloadBytes` / `maxMessageBytes` / `wsPingInterval` | 1 MB / 1 MB / 30 s | `WebSocketHandler` | P8 | 이 계획에서 정함. 브라우저는 큰 메시지를 조각내지 않으므로 프레임 상한 = 메시지 상한 |
 | `maxSessions` / `maxSessionsPerAddress` | 1000 / 50 | `SessionFilter` | P8 | 이 계획에서 정함 |
 

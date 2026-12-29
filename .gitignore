@@ -17,7 +17,8 @@ target
 .swp
 .*.swp
 
-/.settings/
+.settings/
+bin/
 /LICENSE.txt
 
 # Local agent tooling
@@ -28,23 +29,27 @@ target
 /kiwi/.status.json
 
 # Local publishing credentials
-/publish.properties
+publish.properties
 /.publish/
 /signing/
 /signing*.zip
-/*.gpg
-/*.asc
-/publish*.properties
+*.gpg
+*.asc
+publish*.properties
 
 # Private local configuration and signing material
 /local.properties
-/signing*.properties
-/signing-info*.md
-/secrets*.json
+signing*.properties
+signing-info*.md
+secrets*.json
 /credentials*.properties
-/.env
-/.env.*
-/*.p12
-/*.jks
-/*.keystore
-/*private*.pem
+.env
+.env.*
+*.p12
+!/core/src/testFixtures/**/*.p12
+*.jks
+*.keystore
+*private*.pem
+
+# Internal reports (security audits may describe unpatched defects); never tracked in this public repository.
+/docs/report/

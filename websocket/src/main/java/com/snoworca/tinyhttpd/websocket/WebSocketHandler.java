@@ -49,6 +49,10 @@ public class WebSocketHandler implements Handler {
 
     int pingIntervalMillis = 30000;
 
+    int sendTimeoutMillis;
+
+    int maxQueuedBytes = 256 * 1024;
+
     /** @param factory creates a listener for each accepted connection */
     public WebSocketHandler(Factory factory) {
         this.factory = factory;
@@ -105,6 +109,29 @@ public class WebSocketHandler implements Handler {
      */
     public WebSocketHandler pingInterval(int millis) {
         pingIntervalMillis = millis;
+        return this;
+    }
+
+    /**
+     * @param millis how long one frame may wait on a peer that does not read before the connection is dropped;
+     *        default: the server's {@code writeTimeout}
+     * @return this handler
+     */
+    public WebSocketHandler sendTimeout(int millis) {
+        if (millis <= 0) {
+            throw new IllegalArgumentException("sendTimeout must be positive: " + millis);
+        }
+        sendTimeoutMillis = millis;
+        return this;
+    }
+
+    /**
+     * @param bytes messages {@link WebSocket#queueText} and {@link WebSocket#queueBinary} may hold for one slow peer
+     *        before it is dropped (default 256 KB); a single larger message still fits an empty queue
+     * @return this handler
+     */
+    public WebSocketHandler maxQueuedBytes(int bytes) {
+        maxQueuedBytes = bytes;
         return this;
     }
 
@@ -174,6 +201,9 @@ public class WebSocketHandler implements Handler {
         int scheme = o.indexOf("://");
         if (scheme < 0) {
             return false;
+        }
+        if (req.isSecure() && !o.startsWith("https://")) {
+            return false; // a page anyone on the network could have altered
         }
         String authority = o.substring(scheme + 3);
         int defaultPort = o.startsWith("https") ? 443 : 80;

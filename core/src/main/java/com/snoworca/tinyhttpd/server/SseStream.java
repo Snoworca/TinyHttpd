@@ -32,7 +32,7 @@ final class SseStream implements EventStream {
     /** Counted against maxEventStreams until the owner returns. */
     private boolean counted;
 
-    private long lastWrite = System.currentTimeMillis();
+    private long lastWrite = MonotonicClock.millis();
 
     private SseStream(Connection conn, ExchangeResponse res, boolean open) {
         this.conn = conn;
@@ -178,7 +178,7 @@ final class SseStream implements EventStream {
         try {
             res.body.write(event, 0, event.length);
             res.body.flush();
-            lastWrite = System.currentTimeMillis();
+            lastWrite = MonotonicClock.millis();
         } catch (IOException e) {
             synchronized (this) {
                 open = false;
@@ -207,7 +207,7 @@ final class SseStream implements EventStream {
             byte[] next;
             synchronized (this) {
                 while (open && queue.isEmpty()) {
-                    long left = lastWrite + heartbeatMillis - System.currentTimeMillis();
+                    long left = lastWrite + heartbeatMillis - MonotonicClock.millis();
                     if (left <= 0) {
                         break;
                     }

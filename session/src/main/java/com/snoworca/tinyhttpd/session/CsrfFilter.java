@@ -13,12 +13,16 @@ import com.snoworca.tinyhttpd.http.Request;
 import com.snoworca.tinyhttpd.http.Response;
 
 /**
- * Refuses cross-site state changes: POST, PUT, PATCH and DELETE need an {@code Origin} (else {@code Referer}) of this
+ * Refuses cross-site state changes: every method except the read-only GET, HEAD, OPTIONS, TRACE, PROPFIND, REPORT
+ * and SEARCH needs an {@code Origin} (else {@code Referer}) of this
  * server or an allowed origin; with neither header, the session's token in {@code X-CSRF-Token}. Fails with 403.
  * DNS rebinding passes the same-origin check; the host check ({@code HostAllowlistFilter}) stops it. Install after
  * {@link SessionFilter}.
  */
 public final class CsrfFilter implements Filter {
+
+    private static final Set<String> SAFE = new HashSet<String>(
+            Arrays.asList("GET", "HEAD", "OPTIONS", "TRACE", "PROPFIND", "REPORT", "SEARCH"));
 
     private final Set<String> allowed = new HashSet<String>();
 
@@ -31,8 +35,7 @@ public final class CsrfFilter implements Filter {
 
     @Override
     public void doFilter(Request req, Response res, FilterChain chain) throws IOException, HttpException {
-        String m = req.getMethod();
-        if (m.equals("POST") || m.equals("PUT") || m.equals("PATCH") || m.equals("DELETE")) {
+        if (!SAFE.contains(req.getMethod())) {
             String source = req.getHeader("Origin");
             if (source == null || source.equals("null")) {
                 source = origin(req.getHeader("Referer"));

@@ -1,6 +1,6 @@
 [English](en.md) | [한국어](ko.md) | [README](../../README.md)
 
-# TinyHttpd 3.1.1 사용 가이드
+# TinyHttpd 3.2.0 사용 가이드
 
 로컬 HTTP 서비스를 만든 뒤 폼, 파일 전송, SSE, WebSocket, 세션, TLS를 추가합니다. JVM·Android 앱에 TinyHttpd를 탑재하려는 Java 개발자를 위한 문서입니다. 명령은 macOS/Linux의 Bash 기준이며 JDK 17과 인터넷 연결이 필요합니다. 라이브러리는 Java 8 바이트코드를 사용하고 Android API 21 시그니처로 API 호환성을 검사합니다. Android 실기기 검증은 아직 진행 전입니다.
 
@@ -8,7 +8,7 @@ TinyHttpd는 NanoHttpd의 개발 커밋 `efb2ebf`(`2.3.2-SNAPSHOT`, 2019-07-03)�
 
 ## 1. 설치와 모듈 선택
 
-Maven Central에서 groupId `com.snoworca`, 버전 `3.1.1`으로 제공합니다. 선택 모듈은 코어를 전이 의존성으로 가져옵니다. 이 예제는 5개 모듈을 모두 사용하며, 최소 서버에는 `tinyhttpd-core`만 있으면 됩니다.
+Maven Central에서 groupId `com.snoworca`, 버전 `3.2.0`으로 제공합니다. 선택 모듈은 코어를 전이 의존성으로 가져옵니다. 이 예제는 5개 모듈을 모두 사용하며, 최소 서버에는 `tinyhttpd-core`만 있으면 됩니다.
 
 | 모듈 | 기능 |
 |---|---|
@@ -38,11 +38,11 @@ repositories {
 }
 
 dependencies {
-    implementation 'com.snoworca:tinyhttpd-core:3.1.1'
-    implementation 'com.snoworca:tinyhttpd-router:3.1.1'
-    implementation 'com.snoworca:tinyhttpd-webserver:3.1.1'
-    implementation 'com.snoworca:tinyhttpd-websocket:3.1.1'
-    implementation 'com.snoworca:tinyhttpd-session:3.1.1'
+    implementation 'com.snoworca:tinyhttpd-core:3.2.0'
+    implementation 'com.snoworca:tinyhttpd-router:3.2.0'
+    implementation 'com.snoworca:tinyhttpd-webserver:3.2.0'
+    implementation 'com.snoworca:tinyhttpd-websocket:3.2.0'
+    implementation 'com.snoworca:tinyhttpd-session:3.2.0'
 }
 
 java {
@@ -258,6 +258,13 @@ curl --fail -H 'Origin: http://127.0.0.1:8080' \
 
 클라이언트가 보낸 파일명을 경로로 직접 사용하지 마세요. `getSubmittedFileName()`은 정리된 이름을 제공하지만 저장 위치는 앱이 선택해야 합니다.
 
+### 업로드 파일·숨김 파일·링크를 안전하게 서빙하기
+
+- **같은 출처로 서빙하는 업로드 폴더**: 업로드된 파일은 HTML이나 SVG 페이지일 수 있습니다. 이런 루트에는 `new StaticFileHandler(dir).untrustedContent(true)`를 사용하세요. 위험한 형식은 다운로드로 바뀌고 모든 응답에 `Content-Security-Policy: sandbox`가 붙습니다. 켜지 않으면 업로드된 페이지의 스크립트가 사용자의 세션으로 실행됩니다.
+- **숨김 이름**: 3.2.0부터 `.`으로 시작하는 이름은 404입니다(`/.well-known/` 제외). 루트에 남은 `.git`이나 `.env`가 노출되지 않습니다. 이전 동작이 필요하면 `serveHidden(true)`를 사용하세요.
+- **심볼릭 링크**: 루트 밖으로 나가는 링크는 거부합니다. Android API 21에서는 검사와 열기를 한 번에 할 수 없으므로, 신뢰하지 않는 로컬 사용자가 서빙 루트 안에 링크를 만들지 못하게 하세요. Java 8은 해석한 경로를 최대 30초 캐시하므로 JVM을 `-Dsun.io.useCanonCaches=false`로 시작하세요.
+- **필터의 경로 규칙**: Android 공유 저장소, macOS, Windows의 파일 시스템은 대소문자를 구분하지 않아 `/secret.TXT`로 `Secret.txt`가 열립니다. 경로 문자열을 비교해 막지 말고, 보호할 폴더는 서빙하지 마세요.
+
 ## 5. SSE·WebSocket·세션
 
 SSE 예제는 이벤트 하나를 보내고 의도적으로 연결을 끝냅니다.
@@ -279,6 +286,8 @@ socket.onmessage = event => console.log(event.data); // hello
 ```
 
 WebSocket 콜백은 연결의 읽기 스레드에서 실행됩니다. 오래 걸리는 콜백은 읽기와 pong 응답을 지연시킵니다. 브라우저 검사를 피하려고 모든 Origin을 허용하지 말고 실제 사용할 출처를 지정하세요.
+
+여러 연결에 같은 메시지를 보낼 때는 `ws.queueText(...)`나 `ws.queueBinary(...)`를 사용하세요. 호출은 바로 돌아오고, 너무 느리게 읽는 상대는 대기열이 `WebSocketHandler.maxQueuedBytes`(256 KiB)를 넘으면 끊습니다. `sendText`와 `sendBinary`는 `WebSocketHandler.sendTimeout`까지 상대를 기다립니다. `ws.abort()`는 연결을 바로 끊습니다. 클라이언트 주소 하나는 `maxUpgradedConnections`의 절반(최소 8개)까지 쓸 수 있습니다. 리버스 프록시 뒤에서는 `maxUpgradedConnectionsPerAddress`를 올리세요.
 
 `SessionFilter` 다음에 `CsrfFilter`가 실행됩니다. 세션은 메모리에 저장하며 요청할 때만 생성합니다. `/session`은 현재 세션의 토큰을 반환하고 이후 토큰 검증 요청에는 같은 쿠키를 함께 보내야 합니다.
 
@@ -307,6 +316,14 @@ CSRF 필터는 상태를 바꾸는 메서드에서 같은 출처·허용 출처�
 빌더는 기본으로 데몬 스레드를 만듭니다. JVM 예제는 프로세스를 유지하기 위해 `daemon(false)`를 사용합니다. `start()`는 호출 스레드에서 바인딩하고 `stop()`은 설정된 정상 종료 시간을 기다려 호출 스레드를 막을 수 있습니다. UI 앱에서는 생명주기용 실행기에서 시작·종료하고 호스트가 끝날 때 stop을 호출하세요. 메모리·처리량은 설정과 플랫폼에 따라 달라집니다. [측정 자료](../research/baseline.md)를 참고하세요.
 
 `Response.abort()`는 GET·HEAD를 포함한 활성 연결을 즉시 중단하며 오류 응답이나 청크 종료를 만들어 보내지 않습니다. 다른 스레드에서도 호출할 수 있고 막힌 쓰기를 깨웁니다. 중단 후 바디 스트림·Writer의 쓰기와 flush는 실패하며, 완료된 응답으로 재사용 연결의 다음 요청을 취소할 수는 없습니다. `ResponseWrapper`도 중단을 전달합니다. 과거 사용자 정의 Response의 기본 구현은 UnsupportedOperationException을 던집니다.
+
+### 인터넷에 노출하거나 프록시 뒤에 둘 때
+
+- `minRequestBodyRate(240)`과 `minResponseRate(240)`을 설정하세요. 둘 다 기본값은 꺼짐이며, 아주 조금씩 보내거나 읽으면서 워커를 붙잡는 클라이언트를 끊습니다.
+- 리버스 프록시 뒤에서는 `new ForwardedHeadersFilter("<프록시 주소>").allowedHosts("nas.example.com")`을 첫 필터로 두세요. 내장 Host 검사는 프록시가 보낸 `Host` 헤더만 보며, `allowedHosts`가 같은 규칙을 `X-Forwarded-Host`에 적용합니다. 클라이언트가 보낸 `X-Forwarded-*` 헤더는 프록시가 덮어쓰게 하세요. 모든 클라이언트가 프록시 주소를 함께 쓰므로 `maxConnectionsPerAddress`도 올리세요.
+- 접근 로그에는 쿼리 문자열이 남습니다. URL에 토큰이 들어가면 `new AccessLogFilter().logQuery(false)`를 사용하세요.
+- `Router`는 `/admin/`을 `/admin` 라우트로 처리하지만 `getPath()`에는 슬래시가 남습니다. 필터가 경로로 라우트를 보호한다면 `strictTrailingSlash(true)`를 사용하세요.
+- 세션은 30분 동안 요청이 없으면 끝납니다. `SessionFilter.maxLifetime(millis)`는 계속 사용 중인 세션의 수명도 제한합니다. `Session.rotate`는 새 ID와 함께 새 CSRF 토큰도 만들므로 페이지에 새 토큰을 전달하세요.
 
 ## 7. HTTPS 활성화
 
@@ -385,7 +402,7 @@ Android 앱이 HTTP 클라이언트도 포함한다면 그 앱의 평문·TLS �
 
 ## 9. NanoHttpd에서 이식
 
-| NanoHttpd 사용 방식 | TinyHttpd 3.1.1 |
+| NanoHttpd 사용 방식 | TinyHttpd 3.2.0 |
 |---|---|
 | 서버를 상속하고 `serve(...)` 재정의 | `Handler`와 필요 시 `Router`를 지정해 서버 구성 |
 | `newFixedLengthResponse(...)` | 상태·타입을 지정하고 `Response.getWriter()` 또는 `getOutputStream()`에 쓰기 |
@@ -394,7 +411,7 @@ Android 앱이 HTTP 클라이언트도 포함한다면 그 앱의 평문·TLS �
 | 요청 가로채기 | `Filter`를 등록하고 계속 처리하려면 `chain.doFilter(...)` 호출 |
 | 파일 전체 버퍼링 | `StaticFileHandler`, `FileResponses.serve(...)`, `Response.sendFile(...)` 사용 |
 
-코어는 Servlet 컨테이너가 아니며 servlet JAR에 의존하지 않습니다. 파라미터·문자셋 기본값·제공하지 않는 컨테이너 기능은 [Servlet API와 다른 점](../api/servlet-differences.md)을 참고하세요. 3.1.1은 TinyHttpd의 버전이며 원본 NanoHttpd의 릴리스라고 주장하지 않습니다.
+코어는 Servlet 컨테이너가 아니며 servlet JAR에 의존하지 않습니다. 파라미터·문자셋 기본값·제공하지 않는 컨테이너 기능은 [Servlet API와 다른 점](../api/servlet-differences.md)을 참고하세요. 3.2.0은 TinyHttpd의 버전이며 원본 NanoHttpd의 릴리스라고 주장하지 않습니다.
 
 ## 10. 문제 해결과 재배포
 

@@ -139,9 +139,9 @@ public class SessionTest {
     public void mod24_perAddressLimit() throws IOException {
         start(new SessionFilter().maxSessionsPerAddress(50), false);
         for (int i = 0; i < 50; i++) {
-            assertEquals(200, send("GET", "/create", "").status());
+            assertEquals(200, send("GET", "/login", "").status());
         }
-        assertEquals(503, send("GET", "/create", "").status());
+        assertEquals(503, send("GET", "/create", "").status()); // anonymous sessions would make room (SA-14)
     }
 
     @Test

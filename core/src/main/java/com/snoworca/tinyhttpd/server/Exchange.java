@@ -25,6 +25,9 @@ final class Exchange implements Request {
 
     private static final int BODY_UNUSED = 0, BODY_STREAM = 1, BODY_FORM = 2, BODY_MULTIPART = 3;
 
+    /** Each field costs far more heap than its bytes on the wire, so maxBytes alone does not bound memory. */
+    static final int MAX_FORM_FIELDS = 10000;
+
     final Connection conn;
 
     String method;
@@ -292,18 +295,20 @@ final class Exchange implements Request {
             conn.mustClose = true;
             throw new HttpException(413, "form larger than " + maxBytes + " bytes");
         }
-        byte[] buf = new byte[contentLength >= 0 ? (int) contentLength : Math.min(maxBytes, 1024)];
+        // Grown as bytes arrive: a declared length alone reserves no memory.
+        int most = contentLength >= 0 ? (int) contentLength : maxBytes;
+        byte[] buf = new byte[Math.min(most, 1024)];
         int len = 0;
         while (true) {
             if (len == buf.length) {
-                if (len >= maxBytes) {
+                if (len >= most) {
                     if (body.read() < 0) {
                         break;
                     }
                     conn.mustClose = true;
                     throw new HttpException(413, "form larger than " + maxBytes + " bytes");
                 }
-                buf = java.util.Arrays.copyOf(buf, (int) Math.min((long) maxBytes, buf.length * 2L + 1));
+                buf = java.util.Arrays.copyOf(buf, (int) Math.min((long) most, buf.length * 2L + 1));
             }
             int n = body.read(buf, len, buf.length - len);
             if (n < 0) {
@@ -320,7 +325,12 @@ final class Exchange implements Request {
                 throw new HttpException(415, "unsupported charset " + enc);
             }
         }
-        return PercentCodec.parseForm(new String(buf, 0, len, Ascii.LATIN1), cs);
+        Map<String, List<String>> form = PercentCodec.parseForm(new String(buf, 0, len, Ascii.LATIN1), cs,
+                MAX_FORM_FIELDS);
+        if (form == null) {
+            throw new HttpException(413, "more than " + MAX_FORM_FIELDS + " form fields");
+        }
+        return form;
     }
 
     @Override
@@ -333,7 +343,7 @@ final class Exchange implements Request {
 
     @Override
     public String getRemoteAddr() {
-        return conn.socket.getInetAddress().getHostAddress();
+        return conn.remoteAddress.getHostAddress();
     }
 
     @Override

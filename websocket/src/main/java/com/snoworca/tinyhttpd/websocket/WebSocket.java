@@ -13,6 +13,8 @@ import java.nio.charset.CodingErrorAction;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 
 import com.snoworca.tinyhttpd.http.Request;
 import com.snoworca.tinyhttpd.http.UpgradedConnection;
@@ -21,6 +23,9 @@ import com.snoworca.tinyhttpd.http.UpgradedConnection;
  * One WebSocket connection (RFC 6455, server side). Send methods may be called from any thread; frames are written
  * whole under one lock, so application sends and pong replies never interleave. The connection keeps a snapshot of
  * the handshake request.
+ *
+ * <p>The {@code send} methods block while the peer does not read, for up to the send timeout. To send one message to
+ * many connections, use {@link #queueText} or {@link #queueBinary}, which never wait for a peer.
  */
 public final class WebSocket {
 
@@ -38,7 +43,19 @@ public final class WebSocket {
 
     private final WebSocketHandler config;
 
-    private final Object writeLock = new Object();
+    /** {@link #close} waits for a send in progress while the peer takes some of it at least this often. */
+    private static final long STUCK_SEND_MS = 2000;
+
+    /** Frames are written in pieces of this size, to see whether the peer takes any. */
+    private static final int WRITE_PIECE_BYTES = 16 * 1024;
+
+    /** Fair, so that close() gets its turn against a thread that sends without a break. */
+    private final ReentrantLock writeLock = new ReentrantLock(true);
+
+    /** When the peer last took a piece of a frame. */
+    private volatile long lastProgress;
+
+    private final SendQueue queue;
 
     private final String path;
 
@@ -56,6 +73,9 @@ public final class WebSocket {
 
     private volatile boolean closeSent;
 
+    /** When the peer must have answered our close frame, 0 before it was sent. */
+    private volatile long closeDeadline;
+
     private volatile boolean open = true;
 
     private Object attachment;
@@ -67,6 +87,7 @@ public final class WebSocket {
         this.out = conn.getOutputStream();
         this.listener = listener;
         this.config = config;
+        this.queue = new SendQueue(this, config.maxQueuedBytes);
         this.subprotocol = subprotocol;
         this.path = handshake.getPath();
         this.query = handshake.getQueryString();
@@ -162,6 +183,41 @@ public final class WebSocket {
     }
 
     /**
+     * Sends in the background and returns at once. A peer that reads too slowly to keep its queue under
+     * {@code maxQueuedBytes} is dropped. Queued messages keep their order, but not relative to {@link #sendText};
+     * those still queued when the connection closes are lost.
+     *
+     * @param text message
+     * @throws IOException if closed, or dropped because its queue is full
+     */
+    public void queueText(String text) throws IOException {
+        queue.add(OP_TEXT, text.getBytes(UTF8));
+    }
+
+    /**
+     * Like {@link #queueText}.
+     *
+     * @param data message, not copied
+     * @throws IOException if closed, or dropped because its queue is full
+     */
+    public void queueBinary(byte[] data) throws IOException {
+        queue.add(OP_BINARY, data);
+    }
+
+    /** Drops the connection at once, without a close frame; never blocks and may be called from any thread. */
+    public void abort() {
+        open = false;
+        conn.close();
+    }
+
+    /** A send failed: drops the connection, but leaves a closing handshake its chance to finish. */
+    void abortUnlessClosing() {
+        if (!closeSent) {
+            abort();
+        }
+    }
+
+    /**
      * @param payload at most 125 bytes
      * @throws IOException if closed or the write fails
      */
@@ -173,40 +229,73 @@ public final class WebSocket {
     }
 
     /**
-     * Starts the closing handshake; the connection ends when the peer answers or after a short wait.
+     * Starts the closing handshake; the connection ends when the peer answers or after a short wait. Messages that
+     * arrive meanwhile are discarded. If a send is stuck on a peer that does not read, the connection is dropped.
      *
-     * @param code close code
-     * @param reason reason, at most 123 UTF-8 bytes
+     * @param code close code: 1000-1003, 1007-1014 or 3000-4999
+     * @param reason reason, cut to 123 UTF-8 bytes
+     * @throws IllegalArgumentException if the code may not be sent (RFC 6455 7.4)
      */
     public void close(int code, String reason) {
+        if (!sendableCloseCode(code)) {
+            throw new IllegalArgumentException("close code " + code);
+        }
         byte[] r = reason == null ? new byte[0] : reason.getBytes(UTF8);
         if (r.length > 123) {
-            r = java.util.Arrays.copyOf(r, 123);
+            int end = 123;
+            while ((r[end] & 0xc0) == 0x80) {
+                end--; // not inside a character
+            }
+            r = java.util.Arrays.copyOf(r, end);
         }
         byte[] payload = new byte[2 + r.length];
         payload[0] = (byte) (code >> 8);
         payload[1] = (byte) code;
         System.arraycopy(r, 0, payload, 2, r.length);
-        synchronized (writeLock) {
+        if (!lockForClose()) {
+            abort();
+            return;
+        }
+        int wait = Math.max(1000, Math.min(config.pingIntervalMillis, 5000));
+        try {
             if (closeSent || !open) {
                 return;
             }
-            try {
-                writeFrame(OP_CLOSE, payload);
-            } catch (IOException e) {
-                open = false;
-            }
             closeSent = true;
+            closeDeadline = now() + wait;
+            conn.closeAfter(wait + 1000); // also ends a read in progress
+            writeFrame(OP_CLOSE, payload);
+        } catch (IOException e) {
+            open = false;
+        } finally {
+            writeLock.unlock();
         }
         try {
-            conn.setReadTimeout(Math.max(1000, Math.min(config.pingIntervalMillis, 5000)));
+            conn.setReadTimeout(wait);
         } catch (IOException ignored) {
             // the read loop ends either way
         }
     }
 
-    private void sendFrame(int opcode, byte[] payload) throws IOException {
-        synchronized (writeLock) {
+    /** @return false if a send is stuck on a peer that does not read */
+    private boolean lockForClose() {
+        try {
+            long waitingSince = now();
+            while (!writeLock.tryLock(STUCK_SEND_MS / 4, TimeUnit.MILLISECONDS)) {
+                if (now() - Math.max(waitingSince, lastProgress) >= STUCK_SEND_MS) {
+                    return false;
+                }
+            }
+            return true;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return writeLock.tryLock();
+        }
+    }
+
+    void sendFrame(int opcode, byte[] payload) throws IOException {
+        writeLock.lock();
+        try {
             if (closeSent || !open) {
                 throw new IOException("websocket closed");
             }
@@ -216,10 +305,16 @@ public final class WebSocket {
                 open = false;
                 throw e;
             }
+        } finally {
+            writeLock.unlock();
         }
     }
 
-    /** Holding writeLock: one write per frame (header and payload together). */
+    private static long now() {
+        return System.nanoTime() / 1000000;
+    }
+
+    /** Holding writeLock: small frames are one write (header and payload together). */
     private void writeFrame(int opcode, byte[] payload) throws IOException {
         int len = payload.length;
         int headerLen = len < 126 ? 2 : len <= 0xffff ? 4 : 10;
@@ -238,7 +333,16 @@ public final class WebSocket {
             }
         }
         System.arraycopy(payload, 0, frame, headerLen, len);
-        out.write(frame, 0, frame.length);
+        long start = now();
+        int timeout = conn.getWriteTimeout();
+        for (int off = 0; off < frame.length; off += WRITE_PIECE_BYTES) {
+            if (now() - start > timeout) { // the server's own limit is per piece
+                conn.close();
+                throw new SocketTimeoutException("frame not sent within " + timeout + " ms");
+            }
+            out.write(frame, off, Math.min(WRITE_PIECE_BYTES, frame.length - off));
+            lastProgress = now();
+        }
     }
 
     // ------------------------------------------------------------------ reading
@@ -269,6 +373,9 @@ public final class WebSocket {
         });
         try {
             conn.setReadTimeout(config.pingIntervalMillis);
+            if (config.sendTimeoutMillis > 0) {
+                conn.setWriteTimeout(config.sendTimeoutMillis);
+            }
             listener.onOpen(this);
             boolean awaitingPong = false;
             int messageOp = -1;
@@ -276,6 +383,7 @@ public final class WebSocket {
             while (true) {
                 int b0;
                 try {
+                    checkCloseDeadline();
                     b0 = in.read();
                 } catch (SocketTimeoutException idle) {
                     if (closeSent || awaitingPong) {
@@ -321,6 +429,9 @@ public final class WebSocket {
                 if (len > config.maxFramePayloadBytes) {
                     throw new Fail(CloseCodes.MESSAGE_TOO_BIG, "frame too large");
                 }
+                if (opcode == OP_CONT && message != null && message.size() + len > config.maxMessageBytes) {
+                    throw new Fail(CloseCodes.MESSAGE_TOO_BIG, "message too large"); // before holding the payload too
+                }
                 byte[] mask = readFully(new byte[4]);
                 byte[] payload = readPayload((int) len);
                 for (int i = 0; i < payload.length; i++) {
@@ -344,9 +455,6 @@ public final class WebSocket {
                         if (messageOp < 0) {
                             throw new Fail(CloseCodes.PROTOCOL_ERROR, "continuation without a message");
                         }
-                        if (message.size() + payload.length > config.maxMessageBytes) {
-                            throw new Fail(CloseCodes.MESSAGE_TOO_BIG, "message too large");
-                        }
                         message.write(payload, 0, payload.length);
                         if (fin) {
                             byte[] whole = message.toByteArray();
@@ -357,11 +465,7 @@ public final class WebSocket {
                         }
                         break;
                     case OP_PING:
-                        synchronized (writeLock) {
-                            if (!closeSent) {
-                                writeFrame(OP_PONG, payload);
-                            }
-                        }
+                        writeUnlessClosing(OP_PONG, payload);
                         break;
                     case OP_PONG:
                         break;
@@ -375,15 +479,8 @@ public final class WebSocket {
                             throw new Fail(CloseCodes.PROTOCOL_ERROR, "invalid close code " + closeCode);
                         }
                         closeReason = payload.length > 2 ? decodeText(payload, 2) : "";
-                        if (!closeSent) {
-                            byte[] echo = payload.length >= 2 ? new byte[] {payload[0], payload[1]} : new byte[0];
-                            synchronized (writeLock) {
-                                if (!closeSent) {
-                                    closeSent = true;
-                                    writeFrame(OP_CLOSE, echo);
-                                }
-                            }
-                        }
+                        writeUnlessClosing(OP_CLOSE,
+                                payload.length >= 2 ? new byte[] {payload[0], payload[1]} : new byte[0]);
                         return;
                     default:
                         throw new Fail(CloseCodes.PROTOCOL_ERROR, "unknown opcode " + opcode);
@@ -401,6 +498,7 @@ public final class WebSocket {
             throw e;
         } finally {
             open = false;
+            queue.end();
             try {
                 listener.onClose(this, closeCode, closeReason);
             } finally {
@@ -409,7 +507,30 @@ public final class WebSocket {
         }
     }
 
+    private void writeUnlessClosing(int opcode, byte[] payload) throws IOException {
+        writeLock.lock();
+        try {
+            if (!closeSent) {
+                closeSent = opcode == OP_CLOSE;
+                writeFrame(opcode, payload);
+            }
+        } finally {
+            writeLock.unlock();
+        }
+    }
+
+    /** The per-read timeout alone would let a peer that keeps sending ignore our close frame forever. */
+    private void checkCloseDeadline() throws SocketTimeoutException {
+        long d = closeDeadline;
+        if (d != 0 && now() - d > 0) {
+            throw new SocketTimeoutException("close was not answered");
+        }
+    }
+
     private void deliver(int opcode, byte[] payload) throws Fail {
+        if (!isOpen()) {
+            return; // the application is done with this peer
+        }
         if (opcode == OP_TEXT) {
             listener.onText(this, decodeText(payload, 0));
         } else {
@@ -434,6 +555,7 @@ public final class WebSocket {
 
     /** Mid-frame read: a timeout here ends the connection (the parser cannot resume). */
     private int readByte() throws IOException {
+        checkCloseDeadline();
         int b = in.read();
         if (b < 0) {
             throw new EOFException("connection closed inside a frame");
@@ -450,6 +572,7 @@ public final class WebSocket {
         byte[] chunk = new byte[16 * 1024];
         int left = len;
         while (left > 0) {
+            checkCloseDeadline();
             int n = in.read(chunk, 0, Math.min(chunk.length, left));
             if (n < 0) {
                 throw new EOFException("connection closed inside a frame");
@@ -463,6 +586,7 @@ public final class WebSocket {
     private byte[] readFully(byte[] b) throws IOException {
         int off = 0;
         while (off < b.length) {
+            checkCloseDeadline();
             int n = in.read(b, off, b.length - off);
             if (n < 0) {
                 throw new EOFException("connection closed inside a frame");

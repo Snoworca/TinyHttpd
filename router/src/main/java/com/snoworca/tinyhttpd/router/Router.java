@@ -97,6 +97,8 @@ public final class Router implements Handler {
         }
     }
 
+    private volatile boolean strictTrailingSlash;
+
     private final List<Route> routes = new ArrayList<Route>();
 
     /**
@@ -180,11 +182,25 @@ public final class Router implements Handler {
         return removed;
     }
 
+    /**
+     * By default {@code /admin/} matches the route {@code /admin} while {@link Request#getPath()} keeps the slash, so a
+     * filter that guards a route by comparing paths must handle both spellings. Strict matching answers the extra
+     * slash with 404 instead; mounts and <code>{name*}</code> routes always accept it.
+     *
+     * @param strict default false
+     * @return this router
+     */
+    public Router strictTrailingSlash(boolean strict) {
+        strictTrailingSlash = strict;
+        return this;
+    }
+
     @Override
     public void handle(Request req, Response res) throws IOException, HttpException {
         String path = req.getPath();
         String[] parts = path.equals("/") ? new String[0] : path.substring(1).split("/", -1);
-        if (parts.length > 0 && parts[parts.length - 1].isEmpty()) {
+        boolean extraSlash = parts.length > 0 && parts[parts.length - 1].isEmpty();
+        if (extraSlash) {
             parts = java.util.Arrays.copyOf(parts, parts.length - 1);
         }
         String method = req.getMethod();
@@ -196,6 +212,9 @@ public final class Router implements Handler {
             snapshot = new ArrayList<Route>(routes);
         }
         for (Route r : snapshot) {
+            if (extraSlash && strictTrailingSlash && !r.mount && !r.rest) {
+                continue;
+            }
             Map<String, String> vars = r.match(parts);
             if (vars == null) {
                 continue;

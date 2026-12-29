@@ -27,15 +27,50 @@ public final class Session {
 
     volatile long lastAccess = created;
 
+    /** The same moments on a clock that nobody can set back. */
+    private final long createdMono = monotonicMillis();
+
+    private volatile long lastAccessMono = createdMono;
+
     volatile boolean authenticated;
 
-    private final String csrfToken = newId();
+    /** Logged out: no request still holding this session may bring it back. */
+    volatile boolean invalidated;
+
+    private volatile String csrfToken = newId();
 
     private final Map<String, Object> attributes = new ConcurrentHashMap<String, Object>();
 
     Session(String address) {
         this.id = newId();
         this.address = address;
+    }
+
+    private static long monotonicMillis() {
+        return System.nanoTime() / 1000000;
+    }
+
+    void touch() {
+        lastAccess = System.currentTimeMillis();
+        lastAccessMono = monotonicMillis();
+    }
+
+    /**
+     * Both clocks count: the wall clock can be set back, and the monotonic one stands still while a device sleeps.
+     *
+     * @return true after {@code maxInactive} without a request or {@code maxLifetime} since creation
+     */
+    boolean isExpired(long maxInactive, long maxLifetime) {
+        long wall = System.currentTimeMillis();
+        long mono = monotonicMillis();
+        return Math.max(wall - lastAccess, mono - lastAccessMono) > maxInactive
+                || Math.max(wall - created, mono - createdMono) > maxLifetime;
+    }
+
+    /** New secrets for a new privilege level: what was known before the login is worthless after it. */
+    void renew() {
+        id = newId();
+        csrfToken = newId();
     }
 
     /** @return 128 random bits, URL-safe base64 */
@@ -73,13 +108,13 @@ public final class Session {
     }
 
     /**
-     * Issues a new id for the request's session (call after login to stop session fixation). Attributes stay; the old
-     * id stops working.
+     * Issues a new id and CSRF token for the request's session (call after login to stop session fixation). Attributes
+     * stay; the old id and token stop working.
      *
      * @param req the request
      * @param res the response
      * @return the session
-     * @throws IllegalStateException if the request has no session
+     * @throws IllegalStateException if the request has no session, or it was invalidated meanwhile
      */
     public static Session rotate(Request req, Response res) {
         Session s = get(req);

@@ -186,4 +186,18 @@ public class RouterTest {
         assertEquals("m {} /d", send(root, "GET", "/share/d").body);
         assertEquals("m {} /", send(root, "GET", "/share/").body);
     }
+
+    @Test
+    public void sa29_strictTrailingSlash() throws IOException {
+        Router r = new Router().get("/admin", says("a")).get("/", says("root")).mount("/m", says("m"))
+                .get("/files/{p*}", says("f"));
+        assertEquals(200, send(r, "GET", "/admin/").status());
+        r.strictTrailingSlash(true);
+        assertEquals(404, send(r, "GET", "/admin/").status());
+        assertEquals(200, send(r, "GET", "/admin").status());
+        assertEquals(200, send(r, "GET", "/").status());
+        assertEquals(200, send(r, "GET", "/m/").status());
+        assertEquals(200, send(r, "GET", "/files/a/").status());
+        assertEquals(200, send(r, "GET", "/files/").status());
+    }
 }

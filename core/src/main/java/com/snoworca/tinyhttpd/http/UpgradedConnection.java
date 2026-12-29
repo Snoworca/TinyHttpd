@@ -22,11 +22,36 @@ public interface UpgradedConnection extends Closeable {
      */
     void setReadTimeout(int millis) throws IOException;
 
+    /**
+     * Sets how long one write may block on a peer that does not read before the connection is closed; the server's
+     * {@code writeTimeout} applies until then.
+     *
+     * @param millis timeout, {@link com.snoworca.tinyhttpd.TinyHttpd#UNLIMITED} for none
+     */
+    default void setWriteTimeout(int millis) {
+        throw new UnsupportedOperationException();
+    }
+
+    /** @return how long one write may block, in milliseconds */
+    default int getWriteTimeout() {
+        throw new UnsupportedOperationException();
+    }
+
+    /**
+     * Closes the connection {@code millis} from now, also ending a read or write in progress. For a peer that must
+     * answer a closing handshake in time.
+     *
+     * @param millis time left
+     */
+    default void closeAfter(int millis) {
+        throw new UnsupportedOperationException();
+    }
+
     /** @return true once the server is stopping; protocols should say goodbye and close */
     boolean isServerStopping();
 
     /**
-     * Registers a callback run once, on the stopping thread, when the server starts to stop, so the protocol can
+     * Registers a callback run once, on its own thread, when the server starts to stop, so the protocol can
      * send its goodbye (WebSocket close 1001). It must not block for long; writes are still bounded by the write
      * timeout.
      *

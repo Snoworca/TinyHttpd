@@ -3,13 +3,18 @@ package com.snoworca.tinyhttpd.http;
 import java.io.IOException;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-/** Sends events to many streams. Closed streams are dropped on the next broadcast. Thread safe. */
+/** Sends events to many streams. Closed streams are dropped on the next broadcast or subscription. Thread safe. */
 public final class EventBroadcaster {
 
     private final CopyOnWriteArrayList<EventStream> streams = new CopyOnWriteArrayList<EventStream>();
 
     /** @param stream a stream to receive broadcasts */
     public void subscribe(EventStream stream) {
+        for (EventStream s : streams) {
+            if (!s.isOpen()) {
+                streams.remove(s); // without broadcasts nothing else would release them
+            }
+        }
         streams.addIfAbsent(stream);
     }
 

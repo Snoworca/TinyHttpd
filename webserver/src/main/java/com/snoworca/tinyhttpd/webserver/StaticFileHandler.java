@@ -2,6 +2,7 @@ package com.snoworca.tinyhttpd.webserver;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.channels.FileChannel;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
@@ -10,6 +11,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 import com.snoworca.tinyhttpd.TinyHttpd;
+import com.snoworca.tinyhttpd.http.FileResource;
 import com.snoworca.tinyhttpd.http.FileResponses;
 import com.snoworca.tinyhttpd.http.Handler;
 import com.snoworca.tinyhttpd.http.HttpException;
@@ -21,7 +23,8 @@ import com.snoworca.tinyhttpd.server.PercentCodec;
 /**
  * Serves files under a root directory with {@link FileResponses} (ranges, validators, nosniff). Directories use an
  * index file, else a listing when enabled (off by default: 403). Paths are already normalized by the server; the
- * canonical file must still lie under the root, so symbolic links leading outside are refused unless allowed.
+ * canonical file must still lie under the root, so symbolic links leading outside are refused unless allowed. Names
+ * starting with {@code .} are 404 unless {@link #serveHidden} is on, except {@code /.well-known/}.
  * Settings may be changed while serving; other threads see a change at once.
  */
 public final class StaticFileHandler implements Handler {
@@ -42,6 +45,8 @@ public final class StaticFileHandler implements Handler {
     private volatile boolean followSymlinksOutsideRoot;
 
     private volatile boolean untrustedContent;
+
+    private volatile boolean serveHidden;
 
     private volatile long maxFileBytes = -1;
 
@@ -69,6 +74,16 @@ public final class StaticFileHandler implements Handler {
      */
     public StaticFileHandler followSymlinksOutsideRoot(boolean allowed) {
         followSymlinksOutsideRoot = allowed;
+        return this;
+    }
+
+    /**
+     * @param enabled serve files and directories whose name, or a parent's name, starts with {@code .} (default false:
+     *        404, so {@code .git} or {@code .env} left in the root stay private)
+     * @return this handler
+     */
+    public StaticFileHandler serveHidden(boolean enabled) {
+        serveHidden = enabled;
         return this;
     }
 
@@ -112,7 +127,10 @@ public final class StaticFileHandler implements Handler {
         if (!"GET".equals(method) && !"HEAD".equals(method)) {
             throw new HttpException(405, "method not allowed").withHeader("Allow", "GET, HEAD");
         }
-        File file = resolve(req.getPath());
+        String path = req.getPath();
+        File file = resolve(path);
+        // A listing or plugin page may echo names; browsers must not guess another type for any of these.
+        res.setHeader("X-Content-Type-Options", "nosniff");
         if (file.isDirectory()) {
             // The client's URL decides where relative links in a listing or index page resolve, so test it, not
             // getPath(): under a Router mount "/share" reaches this handler as "/", and serving it there would point
@@ -153,6 +171,9 @@ public final class StaticFileHandler implements Handler {
                 return;
             }
             file = index;
+        } else if (path.endsWith("/")) {
+            // "/file.txt/" is no file: serving it would slip past rules the application keeps for "/file.txt"
+            throw new HttpException(404, "not found");
         }
         if (!file.isFile()) {
             throw new HttpException(404, "not found");
@@ -172,10 +193,84 @@ public final class StaticFileHandler implements Handler {
             return;
         }
         String type = MimeTypes.get(name, "application/octet-stream");
-        if (untrustedContent && RISKY.contains(type)) {
+        if (untrustedContent && RISKY.contains(mediaType(type))) {
             FileResponses.attachment(res, name);
         }
-        FileResponses.serve(req, res, file, type);
+        if (followSymlinksOutsideRoot) {
+            FileResponses.serve(req, res, file, type);
+            return;
+        }
+        // Open what was checked, not the path that led there: a link in it may change in between.
+        File real = file.getCanonicalFile();
+        if (!insideRoot(real)) {
+            throw outsideRoot();
+        }
+        if (!real.isFile()) {
+            throw new HttpException(404, "not found");
+        }
+        FileResponses.serve(req, res, new CheckedFile(real, name), type);
+    }
+
+    /** @return the type without parameters, in lower case */
+    private static String mediaType(String type) {
+        int semi = type.indexOf(';');
+        return (semi < 0 ? type : type.substring(0, semi)).trim().toLowerCase(Locale.US);
+    }
+
+    private static HttpException outsideRoot() {
+        return new HttpException(403, "outside the root");
+    }
+
+    /**
+     * A canonical file that must still be itself once opened: if someone put a symbolic link in its place, the opened
+     * channel may lead outside the root. API 21 has no way to open without following links, so whoever can create links
+     * in the root and win the race twice within one request still gets through.
+     */
+    static final class CheckedFile implements FileResource {
+
+        private final File file;
+
+        private final String name;
+
+        private final FileResource opened;
+
+        CheckedFile(File file, String name) {
+            this.file = file;
+            this.name = name;
+            this.opened = FileResource.of(file);
+        }
+
+        @Override
+        public long length() {
+            return opened.length();
+        }
+
+        @Override
+        public long lastModified() {
+            return opened.lastModified();
+        }
+
+        @Override
+        public String getName() {
+            return name;
+        }
+
+        @Override
+        public FileChannel openChannel() throws IOException {
+            FileChannel ch = opened.openChannel();
+            boolean same = false;
+            try {
+                same = file.getCanonicalPath().equals(file.getPath());
+            } finally {
+                if (!same) {
+                    ch.close();
+                }
+            }
+            if (!same) {
+                throw new IOException("file was replaced by a link while opening: " + name);
+            }
+            return ch;
+        }
     }
 
     private boolean insideRoot(File f) throws IOException {
@@ -190,11 +285,19 @@ public final class StaticFileHandler implements Handler {
             // safety (no dot segments). No portable file name needs it.
             throw new HttpException(400, "backslash in path");
         }
+        if (!serveHidden && isHidden(path)) {
+            throw new HttpException(404, "not found");
+        }
         File f = new File(root, path);
         // The path has no dot segments (rejected while parsing), so only a symbolic link can lead outside.
         if (!followSymlinksOutsideRoot && !insideRoot(f)) {
-            throw new HttpException(403, "outside the root");
+            throw outsideRoot();
         }
         return f;
+    }
+
+    /** Whether a segment starts with a dot; {@code /.well-known/} (RFC 8615) is public by definition. */
+    private static boolean isHidden(String path) {
+        return path.indexOf("/.", path.startsWith("/.well-known/") ? 1 : 0) >= 0;
     }
 }

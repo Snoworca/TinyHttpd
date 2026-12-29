@@ -7,6 +7,8 @@ import java.security.cert.X509Certificate;
 import java.util.Arrays;
 import java.util.logging.Level;
 
+import javax.net.ssl.HandshakeCompletedEvent;
+import javax.net.ssl.HandshakeCompletedListener;
 import javax.net.ssl.SSLPeerUnverifiedException;
 import javax.net.ssl.SSLSession;
 import javax.net.ssl.SSLSocket;
@@ -47,10 +49,10 @@ final class Tls {
     static Socket handshake(Connection c) throws IOException {
         TlsConfig tls = c.listener.tls;
         Socket raw = c.raw;
-        c.setDeadline(System.currentTimeMillis() + tls.getHandshakeTimeout());
+        c.setDeadline(MonotonicClock.millis() + tls.getHandshakeTimeout());
         c.beforeRead(); // the timeout set on the plain socket also bounds reads of the layered one
         SSLSocket s = (SSLSocket) tls.getSslContext().getSocketFactory().createSocket(raw,
-                raw.getInetAddress().getHostAddress(), raw.getPort(), true);
+                c.remoteAddress.getHostAddress(), raw.getPort(), true);
         try {
             s.setUseClientMode(false);
             s.setEnabledProtocols(tls.getProtocols());
@@ -61,13 +63,31 @@ final class Tls {
                 s.setWantClientAuth(true);
             }
             s.startHandshake();
+            refuseRenegotiation(c, s);
             return s;
         } catch (IOException | RuntimeException e) {
             if (c.server.log.isLoggable(Level.FINE)) {
-                c.server.log.log(Level.FINE, "TLS handshake failed from " + raw.getInetAddress() + ": " + e, null);
+                c.server.log.log(Level.FINE, "TLS handshake failed from " + c.remoteAddress + ": " + e, null);
             }
             return null;
         }
+    }
+
+    /**
+     * Closes the connection when a second handshake completes: TLS 1.2 clients could otherwise make the server repeat
+     * the costly key exchange forever. JDK providers allow it unless a system property forbids it.
+     */
+    private static void refuseRenegotiation(final Connection c, SSLSocket s) {
+        if ("TLSv1.3".equals(s.getSession().getProtocol())) {
+            return; // TLS 1.3 has no renegotiation
+        }
+        s.addHandshakeCompletedListener(new HandshakeCompletedListener() {
+
+            @Override
+            public void handshakeCompleted(HandshakeCompletedEvent event) {
+                c.abortSocket();
+            }
+        });
     }
 
     /**

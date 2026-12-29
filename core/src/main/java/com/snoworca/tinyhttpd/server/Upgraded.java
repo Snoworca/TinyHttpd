@@ -83,6 +83,11 @@ final class Upgraded implements UpgradedConnection {
             server.upgraded.decrementAndGet();
             throw new HttpException(503, "too many upgraded connections").withHeader("Retry-After", "5");
         }
+        if (!server.acquireUpgrade(c.remoteAddress)) {
+            server.upgraded.decrementAndGet();
+            throw new HttpException(503, "too many upgraded connections from this address")
+                    .withHeader("Retry-After", "5");
+        }
         Upgraded u = new Upgraded(c);
         u.counted = true;
         StringBuilder sb = new StringBuilder(256);
@@ -125,6 +130,24 @@ final class Upgraded implements UpgradedConnection {
     }
 
     @Override
+    public void closeAfter(int millis) {
+        conn.closeAt = MonotonicClock.millis() + Math.max(0, millis);
+    }
+
+    @Override
+    public void setWriteTimeout(int millis) {
+        if (millis <= 0) {
+            throw new IllegalArgumentException("write timeout must be positive: " + millis);
+        }
+        conn.ownWriteTimeout = millis;
+    }
+
+    @Override
+    public int getWriteTimeout() {
+        return conn.writeTimeout();
+    }
+
+    @Override
     public boolean isServerStopping() {
         return serverStopping || conn.server.isStopping();
     }
@@ -156,7 +179,7 @@ final class Upgraded implements UpgradedConnection {
             try {
                 cb.run();
             } catch (RuntimeException e) {
-                conn.server.log.log(java.util.logging.Level.WARNING, "upgrade stop callback failed", e);
+                conn.server.logSafely(java.util.logging.Level.WARNING, "upgrade stop callback failed", e);
             }
         }
     }
@@ -175,5 +198,6 @@ final class Upgraded implements UpgradedConnection {
             counted = false;
         }
         conn.server.upgraded.decrementAndGet();
+        conn.server.releaseUpgrade(conn.remoteAddress);
     }
 }

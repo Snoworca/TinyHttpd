@@ -8,6 +8,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ThreadFactory;
+import java.util.logging.Level;
 
 import com.snoworca.tinyhttpd.ServerConfig;
 
@@ -43,7 +44,7 @@ final class WorkerPool {
                         server.runConnection((Socket) job[0], (ServerConfig.Listener) job[1], this);
                     } catch (Throwable t) {
                         // Reaching afterConnection is what returns the slot; skipping it would leak one per failure.
-                        server.log.log(java.util.logging.Level.SEVERE, "connection failed", t);
+                        server.logSafely(Level.SEVERE, "connection failed", t);
                     }
                     job = afterConnection(this);
                 }
@@ -111,9 +112,9 @@ final class WorkerPool {
                 reject = true;
             } else if (active < server.config.getMaxWorkers()) {
                 active++;
-                dispatch(s, listener);
+                reject = !dispatch(s, listener);
             } else if (active + queue.size() < server.config.getMaxConnections()) {
-                queue.add(new Queued(s, listener, System.currentTimeMillis()));
+                queue.add(new Queued(s, listener, MonotonicClock.millis()));
                 evict = true;
             } else {
                 reject = true;
@@ -123,40 +124,69 @@ final class WorkerPool {
             server.rejectedOverCapacity.incrementAndGet();
             server.reject(s, listener, true);
         } else if (evict) {
-            server.evictOneIdle();
+            try {
+                server.evictOneIdle();
+            } catch (RuntimeException | Error e) {
+                server.logSafely(Level.WARNING, "eviction failed", e); // the watchdog evicts for queued sockets too
+            }
         }
     }
 
     /** Starts queued connections a raised limit allows; wakes idle workers so a lowered limit retires them. */
     void limitsChanged() {
+        Queued failed = null;
         synchronized (lock) {
             lock.notifyAll();
             Queued q;
-            while (!stopping && active < server.config.getMaxWorkers() && (q = queue.poll()) != null) {
+            while (failed == null && !stopping && active < server.config.getMaxWorkers() && (q = queue.poll()) != null) {
                 active++;
-                dispatch(q.socket, q.listener);
+                if (!dispatch(q.socket, q.listener)) {
+                    failed = q;
+                }
             }
+        }
+        rejectUnstarted(failed);
+    }
+
+    /** Refuses a queued socket no thread could be started for. */
+    private void rejectUnstarted(Queued q) {
+        if (q != null) {
+            server.rejectedOverCapacity.incrementAndGet();
+            server.reject(q.socket, q.listener, true);
         }
     }
 
-    /** Holding the lock: hands the socket to an idle worker or starts a new one. */
-    private void dispatch(Socket s, ServerConfig.Listener listener) {
+    /**
+     * Holding the lock, with a slot already counted: hands the socket to an idle worker or starts a new one.
+     *
+     * @return false if no thread could be started; the slot is then released and the socket still the caller's
+     */
+    private boolean dispatch(Socket s, ServerConfig.Listener listener) {
         Worker w = idle.pollLast();
         if (w != null) {
             w.next = s;
             w.nextListener = listener;
             lock.notifyAll();
-            return;
+            return true;
         }
-        startWorker(s, listener);
+        return startWorker(s, listener);
     }
 
-    private void startWorker(Socket s, ServerConfig.Listener listener) {
-        Worker w = new Worker(s, listener);
-        Thread t = factory.newThread(w);
-        w.thread = t;
-        threads.add(w);
-        t.start();
+    /** Like {@link #dispatch}, always with a new thread. */
+    private boolean startWorker(Socket s, ServerConfig.Listener listener) {
+        Worker w = null;
+        try {
+            w = new Worker(s, listener);
+            w.thread = factory.newThread(w);
+            threads.add(w);
+            w.thread.start();
+            return true;
+        } catch (RuntimeException | Error e) { // OutOfMemoryError: unable to create native thread
+            threads.remove(w);
+            active--;
+            server.logSafely(Level.SEVERE, "cannot start a worker thread", e);
+            return false;
+        }
     }
 
     /** Called by a worker after its connection ended. @return the next socket and listener, or null to exit */
@@ -178,10 +208,10 @@ final class WorkerPool {
                 return null;
             }
             idle.addLast(w);
-            long deadline = System.currentTimeMillis() + server.config.getWorkerKeepAlive();
+            long deadline = MonotonicClock.millis() + server.config.getWorkerKeepAlive();
             // An idle worker above a lowered limit exits now instead of after workerKeepAlive.
             while (w.next == null && !stopping && active + idle.size() <= server.config.getMaxWorkers()) {
-                long left = deadline - System.currentTimeMillis();
+                long left = deadline - MonotonicClock.millis();
                 if (left <= 0) {
                     break;
                 }
@@ -205,18 +235,20 @@ final class WorkerPool {
         if (w == null) {
             return;
         }
+        Queued failed = null;
         synchronized (lock) {
             if (w.detached) {
                 return;
             }
             w.detached = true;
             Queued q = queue.poll();
-            if (q != null) {
-                startWorker(q.socket, q.listener);
-            } else {
+            if (q == null) {
                 active--;
+            } else if (!startWorker(q.socket, q.listener)) {
+                failed = q;
             }
         }
+        rejectUnstarted(failed);
     }
 
     /** Rejects queued sockets that waited longer than {@code queueWaitTimeout}. */
@@ -279,10 +311,10 @@ final class WorkerPool {
 
     /** Waits for worker threads to exit. @return how many are still alive */
     int awaitWorkers(long millis) {
-        long deadline = System.currentTimeMillis() + millis;
+        long deadline = MonotonicClock.millis() + millis;
         synchronized (lock) {
             while (!threads.isEmpty()) {
-                long left = deadline - System.currentTimeMillis();
+                long left = deadline - MonotonicClock.millis();
                 if (left <= 0) {
                     break;
                 }

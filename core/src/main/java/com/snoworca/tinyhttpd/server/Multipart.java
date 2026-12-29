@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.Charset;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 
@@ -16,9 +17,9 @@ import com.snoworca.tinyhttpd.http.MultipartReader;
 import com.snoworca.tinyhttpd.http.Part;
 
 /**
- * Streaming {@code multipart/form-data} parser (RFC 7578). One fixed buffer; the delimiter {@code CRLF--boundary} is
- * found with Horspool's algorithm, keeping a delimiter-length tail when it may straddle two reads. Memory does not
- * depend on the upload size.
+ * Streaming {@code multipart/form-data} parser (RFC 7578). One buffer; the delimiter {@code CRLF--boundary} is
+ * searched once per byte, keeping a delimiter-length tail when it may straddle two reads. The buffer grows only for
+ * part headers larger than itself, so memory does not depend on the upload size.
  */
 final class Multipart implements MultipartReader {
 
@@ -30,13 +31,14 @@ final class Multipart implements MultipartReader {
 
     private final byte[] delimiter;
 
-    private final int[] skip = new int[256];
-
-    private final byte[] buf;
+    private byte[] buf;
 
     private int pos;
 
     private int lim;
+
+    /** No delimiter starts in {@code buf[pos, searched)}, so small reads do not search the same bytes again. */
+    private int searched;
 
     private boolean eof;
 
@@ -54,14 +56,7 @@ final class Multipart implements MultipartReader {
         this.body = ex.body;
         this.limits = limits;
         this.delimiter = ("\r\n--" + boundary).getBytes(Ascii.LATIN1);
-        int bufSize = Math.max(limits.getBufferBytes(), delimiter.length * 4);
-        this.buf = new byte[Math.max(bufSize, limits.getMaxPartHeaderBytes() + 4)];
-        for (int i = 0; i < 256; i++) {
-            skip[i] = delimiter.length;
-        }
-        for (int i = 0; i < delimiter.length - 1; i++) {
-            skip[delimiter[i] & 0xff] = delimiter.length - 1 - i;
-        }
+        this.buf = new byte[Math.max(limits.getBufferBytes(), delimiter.length * 4)];
         // Pretend the body starts with CRLF so the first boundary matches the same delimiter.
         buf[0] = '\r';
         buf[1] = '\n';
@@ -90,6 +85,7 @@ final class Multipart implements MultipartReader {
         if (pos > 0) {
             System.arraycopy(buf, pos, buf, 0, lim - pos);
             lim -= pos;
+            searched = Math.max(0, searched - pos);
             pos = 0;
         }
         if (lim == buf.length) {
@@ -113,20 +109,27 @@ final class Multipart implements MultipartReader {
         return new BodyTooLargeException(message);
     }
 
-    /** @return index of the delimiter in buf[pos, lim), or -1 */
+    /**
+     * CR occurs in the delimiter only at its start (a header value cannot hold one), so failed comparisons never
+     * overlap and the search is linear for any boundary and content.
+     *
+     * @return index of the delimiter in buf[pos, lim), or -1
+     */
     private int find() {
         int m = delimiter.length;
-        int i = pos;
+        int i = Math.max(pos, searched);
         while (i + m <= lim) {
-            int j = m - 1;
-            while (j >= 0 && buf[i + j] == delimiter[j]) {
-                j--;
+            int j = 0;
+            while (j < m && buf[i + j] == delimiter[j]) {
+                j++;
             }
-            if (j < 0) {
+            if (j == m) {
+                searched = i;
                 return i;
             }
-            i += skip[buf[i + m - 1] & 0xff];
+            i += Math.max(1, j);
         }
+        searched = i;
         return -1;
     }
 
@@ -190,8 +193,9 @@ final class Multipart implements MultipartReader {
 
     /** Reads one CRLF-terminated part header line as UTF-8. */
     private String readHeaderLine(int[] count) throws IOException, HttpException {
+        int scanned = 0;
         while (true) {
-            for (int i = pos; i + 1 < lim; i++) {
+            for (int i = pos + scanned; i + 1 < lim; i++) {
                 if (buf[i] == '\r' && buf[i + 1] == '\n') {
                     int len = i - pos;
                     count[0] += len + 2;
@@ -203,7 +207,11 @@ final class Multipart implements MultipartReader {
                     return s;
                 }
             }
-            if (count[0] + lim - pos > limits.getMaxPartHeaderBytes()) {
+            scanned = Math.max(0, lim - pos - 1);
+            if (lim - pos == buf.length) {
+                buf = Arrays.copyOf(buf, (int) Math.min(Integer.MAX_VALUE - 8, buf.length * 2L));
+            }
+            if ((long) count[0] + lim - pos > limits.getMaxPartHeaderBytes()) {
                 throw partHeaderTooLarge();
             }
             if (!fill()) {

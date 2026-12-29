@@ -44,15 +44,28 @@ final class InputBuffer {
             lim -= pos;
             pos = 0;
         }
+        int n = readSocket(buf, lim, buf.length - lim);
+        if (n > 0) {
+            lim += n;
+        }
+        return n;
+    }
+
+    /** The only place that reads the socket: applies the phase's timeout and accounts body bytes for the minimum rate. */
+    private int readSocket(byte[] b, int off, int len) throws IOException {
         conn.beforeRead();
         boolean body = conn.readingBody();
         long start = body ? System.nanoTime() : 0;
-        int n = in.read(buf, lim, buf.length - lim);
+        int n;
+        try {
+            n = in.read(b, off, len);
+        } catch (IOException e) {
+            throw conn.readFailure(e);
+        } finally {
+            conn.afterRead();
+        }
         if (body) {
             conn.bodyRead(n, (System.nanoTime() - start) / 1000000);
-        }
-        if (n > 0) {
-            lim += n;
         }
         return n;
     }
@@ -116,8 +129,7 @@ final class InputBuffer {
         }
         if (pos == lim) {
             if (len >= buf.length) {
-                conn.beforeRead();
-                return in.read(b, off, len);
+                return readSocket(b, off, len);
             }
             if (fill() <= 0) {
                 return -1;

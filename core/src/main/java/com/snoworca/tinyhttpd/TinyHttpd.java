@@ -139,6 +139,14 @@ public final class TinyHttpd {
     }
 
     /**
+     * @param bytesPerSecond minimum rate at which a client must take a response, 0 for none; applies to responses
+     *        written after the call
+     */
+    public void setMinResponseRate(int bytesPerSecond) {
+        set("minResponseRate", bytesPerSecond, 0);
+    }
+
+    /**
      * @param millis blocked response write; {@link #UNLIMITED} for none.
      *        Takes effect for timers started after the call
      */
@@ -247,6 +255,8 @@ public final class TinyHttpd {
     /** Builder; every option has the default from docs/next/README.md §5. */
     public static final class Builder {
 
+        private static final int MIN_OUTPUT_BUFFER_BYTES = 256;
+
         int port;
         InetAddress bindAddress;
         Handler handler;
@@ -277,6 +287,7 @@ public final class TinyHttpd {
         int headerTimeout = 10000;
         int bodyReadTimeout = 30000;
         int minRequestBodyRate = 0;
+        int minResponseRate = 0;
         int writeTimeout = 30000;
         int queueWaitTimeout = 5000;
         int workerKeepAlive = 60000;
@@ -291,6 +302,7 @@ public final class TinyHttpd {
         int eventQueueEvents = 64;
         int eventQueueBytes = 64 * 1024;
         int maxUpgradedConnections = 16;
+        int maxUpgradedConnectionsPerAddress = 0;
 
         Builder() {
         }
@@ -595,6 +607,18 @@ public final class TinyHttpd {
             return this;
         }
         /**
+         * Slow-reader guard: once writes of a response have blocked 5 s in total, a client taking it slower than this
+         * is disconnected. Event streams and upgraded connections are exempt.
+         *
+         * @param value minimum response rate in bytes per second, 0 for none; default 0 (off). 240 is a lenient
+         *        setting for servers reachable from the Internet
+         * @return this builder
+         */
+        public Builder minResponseRate(int value) {
+            this.minResponseRate = value;
+            return this;
+        }
+        /**
          * @param value timeout of one request body read, {@link TinyHttpd#UNLIMITED} for none; default 30000
          * @return this builder
          */
@@ -719,6 +743,18 @@ public final class TinyHttpd {
             this.maxUpgradedConnections = value;
             return this;
         }
+        /**
+         * Keeps one client from taking every upgraded connection. Behind a reverse proxy all clients share its address,
+         * so raise it there.
+         *
+         * @param value upgraded connections from one client address, {@link TinyHttpd#UNLIMITED} for none; default 0:
+         *        half of {@code maxUpgradedConnections}, but at least 8
+         * @return this builder
+         */
+        public Builder maxUpgradedConnectionsPerAddress(int value) {
+            this.maxUpgradedConnectionsPerAddress = value;
+            return this;
+        }
 
         /**
          * @return the server
@@ -732,7 +768,10 @@ public final class TinyHttpd {
                 throw new IllegalArgumentException("port out of range: " + port);
             }
             positive("inputBufferBytes", inputBufferBytes);
-            positive("outputBufferBytes", outputBufferBytes);
+            if (outputBufferBytes < MIN_OUTPUT_BUFFER_BYTES) { // must hold chunk framing and leave room for data
+                throw new IllegalArgumentException(
+                        "outputBufferBytes must be >= " + MIN_OUTPUT_BUFFER_BYTES + ": " + outputBufferBytes);
+            }
             positive("maxRequestLineBytes", maxRequestLineBytes);
             positive("maxHeaderBytes", maxHeaderBytes);
             positive("maxHeaderCount", maxHeaderCount);
@@ -746,6 +785,7 @@ public final class TinyHttpd {
             positive("headerTimeout", headerTimeout);
             positive("bodyReadTimeout", bodyReadTimeout);
             nonNegative("minRequestBodyRate", minRequestBodyRate);
+            nonNegative("minResponseRate", minResponseRate);
             positive("writeTimeout", writeTimeout);
             positive("queueWaitTimeout", queueWaitTimeout);
             positive("workerKeepAlive", workerKeepAlive);
@@ -760,6 +800,7 @@ public final class TinyHttpd {
             positive("eventQueueEvents", eventQueueEvents);
             positive("eventQueueBytes", eventQueueBytes);
             nonNegative("maxUpgradedConnections", maxUpgradedConnections);
+            nonNegative("maxUpgradedConnectionsPerAddress", maxUpgradedConnectionsPerAddress);
             if (maxChunkSizeLineBytes != UNLIMITED && inputBufferBytes - 2 < maxChunkSizeLineBytes) {
                 throw new IllegalArgumentException("inputBufferBytes must be >= maxChunkSizeLineBytes + 2");
             }
