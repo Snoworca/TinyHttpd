@@ -53,3 +53,6 @@ secrets*.json
 
 # Internal reports (security audits may describe unpatched defects); never tracked in this public repository.
 /docs/report/
+# SpecKiwi: orchestrator run journal and run state, kept per checkout; never commit them (speckiwi remove takes these entries back)
+kiwi/waves.jsonl
+kiwi/orchestrator/
