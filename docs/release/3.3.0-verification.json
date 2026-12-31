@@ -1,0 +1,246 @@
+{
+  "version": "3.3.0",
+  "status": "verified",
+  "artifacts": [
+    {
+      "path": "com/snoworca/tinyhttpd-core/3.3.0/tinyhttpd-core-3.3.0.jar",
+      "url": "https://repo.maven.apache.org/maven2/com/snoworca/tinyhttpd-core/3.3.0/tinyhttpd-core-3.3.0.jar",
+      "sha256": "593800b42bd4a79c3a62c435470cd300bc2f2b7e4451e4c49cd16337e36b4777",
+      "signatureMatches": true,
+      "checksums": [
+        "md5",
+        "sha1",
+        "sha256",
+        "sha512"
+      ]
+    },
+    {
+      "path": "com/snoworca/tinyhttpd-core/3.3.0/tinyhttpd-core-3.3.0-sources.jar",
+      "url": "https://repo.maven.apache.org/maven2/com/snoworca/tinyhttpd-core/3.3.0/tinyhttpd-core-3.3.0-sources.jar",
+      "sha256": "e93aa482150073b03d12e6a3658a284029ed26759f2daf2649036ef9de50e0d8",
+      "signatureMatches": true,
+      "checksums": [
+        "md5",
+        "sha1",
+        "sha256",
+        "sha512"
+      ]
+    },
+    {
+      "path": "com/snoworca/tinyhttpd-core/3.3.0/tinyhttpd-core-3.3.0-javadoc.jar",
+      "url": "https://repo.maven.apache.org/maven2/com/snoworca/tinyhttpd-core/3.3.0/tinyhttpd-core-3.3.0-javadoc.jar",
+      "sha256": "9aa4cb40683e49bf52e816c2cd0851f6a5a20f20d5601e446497be139416f8a4",
+      "signatureMatches": true,
+      "checksums": [
+        "md5",
+        "sha1",
+        "sha256",
+        "sha512"
+      ]
+    },
+    {
+      "path": "com/snoworca/tinyhttpd-core/3.3.0/tinyhttpd-core-3.3.0.pom",
+      "url": "https://repo.maven.apache.org/maven2/com/snoworca/tinyhttpd-core/3.3.0/tinyhttpd-core-3.3.0.pom",
+      "sha256": "ae279573e1397d9a06189ea95bdf157591cc53f6bce0dd1b7df8610c4e72a0c4",
+      "signatureMatches": true,
+      "checksums": [
+        "md5",
+        "sha1",
+        "sha256",
+        "sha512"
+      ]
+    },
+    {
+      "path": "com/snoworca/tinyhttpd-webserver/3.3.0/tinyhttpd-webserver-3.3.0.jar",
+      "url": "https://repo.maven.apache.org/maven2/com/snoworca/tinyhttpd-webserver/3.3.0/tinyhttpd-webserver-3.3.0.jar",
+      "sha256": "4f1643519a88a43b3a18c7bbf5805adcf9350abfaeed2be15d490e12d8e69d79",
+      "signatureMatches": true,
+      "checksums": [
+        "md5",
+        "sha1",
+        "sha256",
+        "sha512"
+      ]
+    },
+    {
+      "path": "com/snoworca/tinyhttpd-webserver/3.3.0/tinyhttpd-webserver-3.3.0-sources.jar",
+      "url": "https://repo.maven.apache.org/maven2/com/snoworca/tinyhttpd-webserver/3.3.0/tinyhttpd-webserver-3.3.0-sources.jar",
+      "sha256": "b4690c91b6283c91f10fa0192e09d78d129f2d9635e710c441d1cab24c05177f",
+      "signatureMatches": true,
+      "checksums": [
+        "md5",
+        "sha1",
+        "sha256",
+        "sha512"
+      ]
+    },
+    {
+      "path": "com/snoworca/tinyhttpd-webserver/3.3.0/tinyhttpd-webserver-3.3.0-javadoc.jar",
+      "url": "https://repo.maven.apache.org/maven2/com/snoworca/tinyhttpd-webserver/3.3.0/tinyhttpd-webserver-3.3.0-javadoc.jar",
+      "sha256": "69a535447f7b2d1c16d2556023bef232d85db0ae261dbe2aaea04c5d6bc4c79a",
+      "signatureMatches": true,
+      "checksums": [
+        "md5",
+        "sha1",
+        "sha256",
+        "sha512"
+      ]
+    },
+    {
+      "path": "com/snoworca/tinyhttpd-webserver/3.3.0/tinyhttpd-webserver-3.3.0.pom",
+      "url": "https://repo.maven.apache.org/maven2/com/snoworca/tinyhttpd-webserver/3.3.0/tinyhttpd-webserver-3.3.0.pom",
+      "sha256": "1cc4bed1af79a21666975a2365b05ed81f0e63577c7096adc82c5d7a8afe23bf",
+      "signatureMatches": true,
+      "checksums": [
+        "md5",
+        "sha1",
+        "sha256",
+        "sha512"
+      ]
+    },
+    {
+      "path": "com/snoworca/tinyhttpd-websocket/3.3.0/tinyhttpd-websocket-3.3.0.jar",
+      "url": "https://repo.maven.apache.org/maven2/com/snoworca/tinyhttpd-websocket/3.3.0/tinyhttpd-websocket-3.3.0.jar",
+      "sha256": "82d9a4edb30057ca268861ca6d12c0861f44ba07de382f490261e871b98b8849",
+      "signatureMatches": true,
+      "checksums": [
+        "md5",
+        "sha1",
+        "sha256",
+        "sha512"
+      ]
+    },
+    {
+      "path": "com/snoworca/tinyhttpd-websocket/3.3.0/tinyhttpd-websocket-3.3.0-sources.jar",
+      "url": "https://repo.maven.apache.org/maven2/com/snoworca/tinyhttpd-websocket/3.3.0/tinyhttpd-websocket-3.3.0-sources.jar",
+      "sha256": "f1270749d54476750b8ff50653a081a55f73eadf5e450e2e98a665d9b2fa0c40",
+      "signatureMatches": true,
+      "checksums": [
+        "md5",
+        "sha1",
+        "sha256",
+        "sha512"
+      ]
+    },
+    {
+      "path": "com/snoworca/tinyhttpd-websocket/3.3.0/tinyhttpd-websocket-3.3.0-javadoc.jar",
+      "url": "https://repo.maven.apache.org/maven2/com/snoworca/tinyhttpd-websocket/3.3.0/tinyhttpd-websocket-3.3.0-javadoc.jar",
+      "sha256": "3fb9d8c3b6d14f3ff9c39f3d1625b0cbfa6f9d8c1fdf61cf7b63fd7ee507a987",
+      "signatureMatches": true,
+      "checksums": [
+        "md5",
+        "sha1",
+        "sha256",
+        "sha512"
+      ]
+    },
+    {
+      "path": "com/snoworca/tinyhttpd-websocket/3.3.0/tinyhttpd-websocket-3.3.0.pom",
+      "url": "https://repo.maven.apache.org/maven2/com/snoworca/tinyhttpd-websocket/3.3.0/tinyhttpd-websocket-3.3.0.pom",
+      "sha256": "d3890543c08e7577e1391abf50739940da883f13241459a23c95f0279f766555",
+      "signatureMatches": true,
+      "checksums": [
+        "md5",
+        "sha1",
+        "sha256",
+        "sha512"
+      ]
+    },
+    {
+      "path": "com/snoworca/tinyhttpd-router/3.3.0/tinyhttpd-router-3.3.0.jar",
+      "url": "https://repo.maven.apache.org/maven2/com/snoworca/tinyhttpd-router/3.3.0/tinyhttpd-router-3.3.0.jar",
+      "sha256": "270350ef675aebfd7339611cd6dac20c064f9b3e3a5b0d6703cd723b8357ef3b",
+      "signatureMatches": true,
+      "checksums": [
+        "md5",
+        "sha1",
+        "sha256",
+        "sha512"
+      ]
+    },
+    {
+      "path": "com/snoworca/tinyhttpd-router/3.3.0/tinyhttpd-router-3.3.0-sources.jar",
+      "url": "https://repo.maven.apache.org/maven2/com/snoworca/tinyhttpd-router/3.3.0/tinyhttpd-router-3.3.0-sources.jar",
+      "sha256": "1d6446258211faa915f1624b6c0282b16f348095656525b12655485770f474ba",
+      "signatureMatches": true,
+      "checksums": [
+        "md5",
+        "sha1",
+        "sha256",
+        "sha512"
+      ]
+    },
+    {
+      "path": "com/snoworca/tinyhttpd-router/3.3.0/tinyhttpd-router-3.3.0-javadoc.jar",
+      "url": "https://repo.maven.apache.org/maven2/com/snoworca/tinyhttpd-router/3.3.0/tinyhttpd-router-3.3.0-javadoc.jar",
+      "sha256": "8b59d69163d0fc5335d48d235f86cdedb24837d4978dbda34e3524a882bdd684",
+      "signatureMatches": true,
+      "checksums": [
+        "md5",
+        "sha1",
+        "sha256",
+        "sha512"
+      ]
+    },
+    {
+      "path": "com/snoworca/tinyhttpd-router/3.3.0/tinyhttpd-router-3.3.0.pom",
+      "url": "https://repo.maven.apache.org/maven2/com/snoworca/tinyhttpd-router/3.3.0/tinyhttpd-router-3.3.0.pom",
+      "sha256": "e1eab8c142e74b7193efd84d0f45e65726c2f29d63f352bda374533488f0b052",
+      "signatureMatches": true,
+      "checksums": [
+        "md5",
+        "sha1",
+        "sha256",
+        "sha512"
+      ]
+    },
+    {
+      "path": "com/snoworca/tinyhttpd-session/3.3.0/tinyhttpd-session-3.3.0.jar",
+      "url": "https://repo.maven.apache.org/maven2/com/snoworca/tinyhttpd-session/3.3.0/tinyhttpd-session-3.3.0.jar",
+      "sha256": "f07705ffff877650a220e6748be818dd90389c62db0774fa32be9a9be53b5398",
+      "signatureMatches": true,
+      "checksums": [
+        "md5",
+        "sha1",
+        "sha256",
+        "sha512"
+      ]
+    },
+    {
+      "path": "com/snoworca/tinyhttpd-session/3.3.0/tinyhttpd-session-3.3.0-sources.jar",
+      "url": "https://repo.maven.apache.org/maven2/com/snoworca/tinyhttpd-session/3.3.0/tinyhttpd-session-3.3.0-sources.jar",
+      "sha256": "443a7ce5b4a42534d01d02f6ded4dc1f38f82b1fb7e69b980ced789e5c478421",
+      "signatureMatches": true,
+      "checksums": [
+        "md5",
+        "sha1",
+        "sha256",
+        "sha512"
+      ]
+    },
+    {
+      "path": "com/snoworca/tinyhttpd-session/3.3.0/tinyhttpd-session-3.3.0-javadoc.jar",
+      "url": "https://repo.maven.apache.org/maven2/com/snoworca/tinyhttpd-session/3.3.0/tinyhttpd-session-3.3.0-javadoc.jar",
+      "sha256": "0cb334a65868795dbd216bb235ef02cb140d8e1e6d7fa0a74439b6c0510cf28a",
+      "signatureMatches": true,
+      "checksums": [
+        "md5",
+        "sha1",
+        "sha256",
+        "sha512"
+      ]
+    },
+    {
+      "path": "com/snoworca/tinyhttpd-session/3.3.0/tinyhttpd-session-3.3.0.pom",
+      "url": "https://repo.maven.apache.org/maven2/com/snoworca/tinyhttpd-session/3.3.0/tinyhttpd-session-3.3.0.pom",
+      "sha256": "3893628d444bc549558adf634b8e9ef70c59cdcc2192bad80f162d441ab52c27",
+      "signatureMatches": true,
+      "checksums": [
+        "md5",
+        "sha1",
+        "sha256",
+        "sha512"
+      ]
+    }
+  ]
+}
