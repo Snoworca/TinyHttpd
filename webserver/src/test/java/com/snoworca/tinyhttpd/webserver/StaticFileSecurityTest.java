@@ -7,9 +7,13 @@ import static org.junit.Assert.fail;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.junit.After;
+import org.junit.Assume;
 import org.junit.Before;
 import org.junit.Rule;
 import org.junit.Test;
@@ -70,11 +74,11 @@ public class StaticFileSecurityTest {
         }
     }
 
-    /** The check cannot be made atomic with API 21; this is the state an attacker's swap leaves behind. */
+    /** The state an attacker's swap leaves behind. */
     @Test
     public void sa19_fileReplacedByALinkIsNotOpened() throws Exception {
         File file = new File(root, "hello.txt").getCanonicalFile();
-        StaticFileHandler.CheckedFile checked = new StaticFileHandler.CheckedFile(file, "hello.txt");
+        StaticFileHandler.CheckedFile checked = new StaticFileHandler.CheckedFile(root.getCanonicalPath(), file, "hello.txt");
         checked.openChannel().close();
         File outside = tmp.newFile("outside.txt");
         assertTrue(file.delete());
@@ -83,7 +87,72 @@ public class StaticFileSecurityTest {
             checked.openChannel().close();
             fail("opened a file outside the root");
         } catch (IOException expected) {
-            assertTrue(expected.getMessage(), expected.getMessage().contains("replaced"));
+            assertTrue(file.exists());
+        }
+    }
+
+    /** Swaps a directory on the path between a link and the real one while files are opened; needs a real race. */
+    @Test
+    public void sa19_racingLinksNeverLeadOutside() throws Exception {
+        Assume.assumeTrue("no atomic open here", LinkSafeOpen.isAtomic());
+        final File real = tmp.newFolder("racing").getCanonicalFile();
+        final Path dir = new File(real, "d").toPath();
+        final Path good = new File(real, "good").toPath();
+        final Path outside = tmp.newFolder("racing-outside").toPath();
+        Files.createDirectory(good);
+        Files.write(good.resolve("f"), "in".getBytes("US-ASCII"));
+        Files.write(outside.resolve("f"), "LEAK".getBytes("US-ASCII"));
+        Files.move(good, dir);
+        final AtomicBoolean stop = new AtomicBoolean();
+        Thread swapper = new Thread(new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    while (!stop.get()) {
+                        Files.move(dir, good);
+                        Files.createSymbolicLink(dir, outside);
+                        Files.delete(dir);
+                        Files.move(good, dir);
+                    }
+                } catch (IOException e) {
+                    throw new IllegalStateException(e);
+                }
+            }
+        });
+        swapper.start();
+        int opened = 0;
+        try {
+            for (int i = 0; i < 20000; i++) {
+                FileChannel ch;
+                try {
+                    ch = LinkSafeOpen.open(real.getPath(), new File(real, "d/f"));
+                } catch (IOException refused) {
+                    continue;
+                }
+                try {
+                    assertEquals("opened the file outside the root", 2, ch.size());
+                } finally {
+                    ch.close();
+                }
+                opened++;
+            }
+        } finally {
+            stop.set(true);
+            swapper.join();
+        }
+        assertTrue("never opened the real file", opened > 0);
+    }
+
+    @Test
+    public void sa19_nestedFileIsStillServed() throws Exception {
+        File deep = new File(root, "a/b c");
+        assertTrue(deep.mkdirs());
+        Files.write(new File(deep, "한글.txt").toPath(), "deep".getBytes("US-ASCII"));
+        FileChannel ch = LinkSafeOpen.open(root.getCanonicalPath(), new File(deep, "한글.txt").getCanonicalFile());
+        try {
+            assertEquals(4, ch.size());
+        } finally {
+            ch.close();
         }
     }
 

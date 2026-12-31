@@ -208,7 +208,7 @@ public final class StaticFileHandler implements Handler {
         if (!real.isFile()) {
             throw new HttpException(404, "not found");
         }
-        FileResponses.serve(req, res, new CheckedFile(real, name), type);
+        FileResponses.serve(req, res, new CheckedFile(rootPath, real, name), type);
     }
 
     /** @return the type without parameters, in lower case */
@@ -221,33 +221,29 @@ public final class StaticFileHandler implements Handler {
         return new HttpException(403, "outside the root");
     }
 
-    /**
-     * A canonical file that must still be itself once opened: if someone put a symbolic link in its place, the opened
-     * channel may lead outside the root. API 21 has no way to open without following links, so whoever can create links
-     * in the root and win the race twice within one request still gets through.
-     */
+    /** A canonical file under the root that is opened without letting a link swapped in meanwhile lead outside. */
     static final class CheckedFile implements FileResource {
+
+        private final String rootPath;
 
         private final File file;
 
         private final String name;
 
-        private final FileResource opened;
-
-        CheckedFile(File file, String name) {
+        CheckedFile(String rootPath, File file, String name) {
+            this.rootPath = rootPath;
             this.file = file;
             this.name = name;
-            this.opened = FileResource.of(file);
         }
 
         @Override
         public long length() {
-            return opened.length();
+            return file.length();
         }
 
         @Override
         public long lastModified() {
-            return opened.lastModified();
+            return file.lastModified();
         }
 
         @Override
@@ -257,25 +253,12 @@ public final class StaticFileHandler implements Handler {
 
         @Override
         public FileChannel openChannel() throws IOException {
-            FileChannel ch = opened.openChannel();
-            boolean same = false;
-            try {
-                same = file.getCanonicalPath().equals(file.getPath());
-            } finally {
-                if (!same) {
-                    ch.close();
-                }
-            }
-            if (!same) {
-                throw new IOException("file was replaced by a link while opening: " + name);
-            }
-            return ch;
+            return LinkSafeOpen.open(rootPath, file);
         }
     }
 
     private boolean insideRoot(File f) throws IOException {
-        String c = f.getCanonicalFile().getPath();
-        return c.equals(rootPath) || c.startsWith(rootPath.endsWith(File.separator) ? rootPath : rootPath + File.separator);
+        return LinkSafeOpen.isInside(rootPath, f.getCanonicalPath());
     }
 
     /** Maps a normalized request path to a file under the root, refusing escapes. */

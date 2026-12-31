@@ -1,6 +1,6 @@
 [English](en.md) | [한국어](ko.md) | [README](../../README.md)
 
-# TinyHttpd 3.2.0 user guide
+# TinyHttpd 3.2.1 user guide
 
 Build a local HTTP service, then add forms, file transfer, SSE, WebSocket, sessions, and TLS. This guide targets Java developers embedding TinyHttpd in JVM or Android applications. Commands use Bash on macOS/Linux; JDK 17 and an internet connection are required for the walkthrough. The library uses Java 8 bytecode and checks its platform APIs against Android API 21. Physical-device validation remains pending.
 
@@ -8,7 +8,7 @@ TinyHttpd independently continues NanoHttpd from development commit `efb2ebf` (`
 
 ## 1. Install and choose modules
 
-All coordinates use group `com.snoworca` and version `3.2.0` on Maven Central. Optional modules bring the core transitively. The walkthrough uses all five; a minimal server needs only `tinyhttpd-core`.
+All coordinates use group `com.snoworca` and version `3.2.1` on Maven Central. Optional modules bring the core transitively. The walkthrough uses all five; a minimal server needs only `tinyhttpd-core`.
 
 | Module | Provides |
 |---|---|
@@ -38,11 +38,11 @@ repositories {
 }
 
 dependencies {
-    implementation 'com.snoworca:tinyhttpd-core:3.2.0'
-    implementation 'com.snoworca:tinyhttpd-router:3.2.0'
-    implementation 'com.snoworca:tinyhttpd-webserver:3.2.0'
-    implementation 'com.snoworca:tinyhttpd-websocket:3.2.0'
-    implementation 'com.snoworca:tinyhttpd-session:3.2.0'
+    implementation 'com.snoworca:tinyhttpd-core:3.2.1'
+    implementation 'com.snoworca:tinyhttpd-router:3.2.1'
+    implementation 'com.snoworca:tinyhttpd-webserver:3.2.1'
+    implementation 'com.snoworca:tinyhttpd-websocket:3.2.1'
+    implementation 'com.snoworca:tinyhttpd-session:3.2.1'
 }
 
 java {
@@ -262,7 +262,7 @@ Never use a client-supplied filename directly as a path. `getSubmittedFileName()
 
 - **Uploads on the same origin**: a file someone uploaded can be an HTML or SVG page. Serve such a root with `new StaticFileHandler(dir).untrustedContent(true)`: risky types become downloads and every response carries `Content-Security-Policy: sandbox`. Without it, an uploaded page runs scripts with your users' sessions.
 - **Hidden names**: since 3.2.0 names starting with `.` answer 404 (`/.well-known/` excepted), so `.git` or `.env` left in the root stays private. `serveHidden(true)` restores the old behavior.
-- **Symbolic links**: links leading outside the root are refused. The check cannot be atomic on Android API 21, so do not let untrusted local users create links inside a served root. On Java 8 also start the JVM with `-Dsun.io.useCanonCaches=false`, because it caches resolved paths for up to 30 seconds.
+- **Symbolic links**: links leading outside the root are refused. Since 3.2.1 this also holds when a link is swapped in while the file is being opened, on Android and on Linux JVMs. On Linux every directory below the root must be readable by the server, not only searchable. macOS and Windows JVMs cannot open a file this way, so do not let untrusted local users create links inside a served root there; on Java 8 also start the JVM with `-Dsun.io.useCanonCaches=false`, because it caches resolved paths for up to 30 seconds. Directory listings and `WebServerPlugin`s open their files by path and do not have this protection.
 - **Path rules in filters**: file systems on Android shared storage, macOS and Windows ignore case, so `/secret.TXT` opens `Secret.txt`. Protect a directory by not serving it, not by comparing path strings.
 
 ## 5. SSE, WebSocket, and sessions
@@ -402,7 +402,7 @@ If an Android app is also an HTTP client, its cleartext/TLS policy is separate f
 
 ## 9. Migrate from NanoHttpd
 
-| NanoHttpd pattern | TinyHttpd 3.2.0 |
+| NanoHttpd pattern | TinyHttpd 3.2.1 |
 |---|---|
 | Subclass the server and override `serve(...)` | Build `TinyHttpd` with a `Handler`, optionally a `Router` |
 | `newFixedLengthResponse(...)` | Set status/type, then write to `Response.getWriter()` or `getOutputStream()` |
@@ -411,7 +411,7 @@ If an Android app is also an HTTP client, its cleartext/TLS policy is separate f
 | Intercept requests | Register `Filter` implementations and call `chain.doFilter(...)` to continue |
 | Whole-file buffering | `StaticFileHandler`, `FileResponses.serve(...)`, or `Response.sendFile(...)` |
 
-The core is not a Servlet container and does not require a servlet JAR. See [Servlet API differences](../api/servlet-differences.en.md) for request parameters, charset defaults, and unavailable container features. Version 3.2.0 belongs to TinyHttpd and does not claim to be an upstream NanoHttpd release.
+The core is not a Servlet container and does not require a servlet JAR. See [Servlet API differences](../api/servlet-differences.en.md) for request parameters, charset defaults, and unavailable container features. Version 3.2.1 belongs to TinyHttpd and does not claim to be an upstream NanoHttpd release.
 
 ## 10. Troubleshoot and redistribute
 

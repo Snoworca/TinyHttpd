@@ -1,5 +1,43 @@
 # Changelog
 
+## 3.2.1 - 2026-12-31
+
+## English
+
+TinyHttpd 3.2.1 closes the remaining window in which a symbolic link could lead `StaticFileHandler` outside its root. The public API is unchanged.
+
+### Fixed
+
+- **Files**: someone able to create links inside a served directory could swap a link in while a file was being opened and, rarely, have a file outside the root sent. Android now checks the file that was actually opened, and Linux JVMs open it without following links. macOS and Windows JVMs offer neither and keep the 3.2.0 check, which refuses nearly every such attempt.
+
+### Behavior change to check
+
+- On Linux JVMs every directory between the root and a served file must be readable by the server process. Directories with only search permission (mode 0711 owned by another user) can no longer be served from.
+
+### Verified on Android
+
+- On an Android 5.0 emulator (API 21), 3.1.1 refused an address after 32 connections, while the current code served 200 of 200. This confirms the main fix of 3.2.0 on the platform itself. The file check was also exercised on API 21 and API 36 emulators, including from an installed app and on shared storage. No physical device was used.
+
+No dependencies were added. BSD 3-Clause and the original NanoHttpd notices are included in every JAR.
+
+## 한국어
+
+TinyHttpd 3.2.1은 심볼릭 링크를 이용해 `StaticFileHandler`의 루트 밖 파일을 받을 수 있던 남은 틈을 막습니다. 공개 API는 그대로입니다.
+
+### 수정
+
+- **파일**: 서빙하는 디렉터리 안에 링크를 만들 수 있는 사람이 파일을 여는 순간 링크로 바꿔치기하면, 드물게 루트 밖 파일이 전송될 수 있었습니다. 이제 Android에서는 실제로 열린 파일을 확인하고, Linux JVM에서는 링크를 따라가지 않고 엽니다. macOS와 Windows JVM에는 두 방법이 모두 없어 3.2.0의 검사를 유지합니다. 이 검사는 그런 시도를 거의 모두 거부합니다.
+
+### 확인이 필요한 동작 변경
+
+- Linux JVM에서는 루트와 파일 사이의 모든 디렉터리를 서버 프로세스가 읽을 수 있어야 합니다. 들어갈 수만 있는 디렉터리(다른 사용자가 소유한 0711 권한) 안의 파일은 더 이상 서빙하지 않습니다.
+
+### Android에서 확인한 것
+
+- Android 5.0 에뮬레이터(API 21)에서 3.1.1은 32번 연결한 뒤 주소를 거부했고, 현재 코드는 200번 모두 응답했습니다. 3.2.0의 가장 중요한 수정을 실제 플랫폼에서 확인한 것입니다. 파일 검사는 API 21과 API 36 에뮬레이터에서 시험했으며, 설치한 앱과 공유 저장소도 포함합니다. 실기기는 쓰지 않았습니다.
+
+의존성은 추가하지 않았습니다. 모든 JAR에 BSD 3-Clause 및 원본 NanoHttpd 고지를 포함합니다.
+
 ## 3.2.0 - 2026-12-30
 
 ## English
