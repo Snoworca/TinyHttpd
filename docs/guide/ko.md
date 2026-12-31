@@ -1,6 +1,6 @@
 [English](en.md) | [한국어](ko.md) | [README](../../README.md)
 
-# TinyHttpd 3.2.1 사용 가이드
+# TinyHttpd 3.3.0 사용 가이드
 
 로컬 HTTP 서비스를 만든 뒤 폼, 파일 전송, SSE, WebSocket, 세션, TLS를 추가합니다. JVM·Android 앱에 TinyHttpd를 탑재하려는 Java 개발자를 위한 문서입니다. 명령은 macOS/Linux의 Bash 기준이며 JDK 17과 인터넷 연결이 필요합니다. 라이브러리는 Java 8 바이트코드를 사용하고 Android API 21 시그니처로 API 호환성을 검사합니다. Android 실기기 검증은 아직 진행 전입니다.
 
@@ -8,7 +8,7 @@ TinyHttpd는 NanoHttpd의 개발 커밋 `efb2ebf`(`2.3.2-SNAPSHOT`, 2019-07-03)�
 
 ## 1. 설치와 모듈 선택
 
-Maven Central에서 groupId `com.snoworca`, 버전 `3.2.1`으로 제공합니다. 선택 모듈은 코어를 전이 의존성으로 가져옵니다. 이 예제는 5개 모듈을 모두 사용하며, 최소 서버에는 `tinyhttpd-core`만 있으면 됩니다.
+Maven Central에서 groupId `com.snoworca`, 버전 `3.3.0`으로 제공합니다. 선택 모듈은 코어를 전이 의존성으로 가져옵니다. 이 예제는 5개 모듈을 모두 사용하며, 최소 서버에는 `tinyhttpd-core`만 있으면 됩니다.
 
 | 모듈 | 기능 |
 |---|---|
@@ -38,11 +38,11 @@ repositories {
 }
 
 dependencies {
-    implementation 'com.snoworca:tinyhttpd-core:3.2.1'
-    implementation 'com.snoworca:tinyhttpd-router:3.2.1'
-    implementation 'com.snoworca:tinyhttpd-webserver:3.2.1'
-    implementation 'com.snoworca:tinyhttpd-websocket:3.2.1'
-    implementation 'com.snoworca:tinyhttpd-session:3.2.1'
+    implementation 'com.snoworca:tinyhttpd-core:3.3.0'
+    implementation 'com.snoworca:tinyhttpd-router:3.3.0'
+    implementation 'com.snoworca:tinyhttpd-webserver:3.3.0'
+    implementation 'com.snoworca:tinyhttpd-websocket:3.3.0'
+    implementation 'com.snoworca:tinyhttpd-session:3.3.0'
 }
 
 java {
@@ -319,10 +319,10 @@ CSRF 필터는 상태를 바꾸는 메서드에서 같은 출처·허용 출처�
 
 ### 인터넷에 노출하거나 프록시 뒤에 둘 때
 
-- `minRequestBodyRate(240)`과 `minResponseRate(240)`을 설정하세요. 둘 다 기본값은 꺼짐이며, 아주 조금씩 보내거나 읽으면서 워커를 붙잡는 클라이언트를 끊습니다.
-- 리버스 프록시 뒤에서는 `new ForwardedHeadersFilter("<프록시 주소>").allowedHosts("nas.example.com")`을 첫 필터로 두세요. 내장 Host 검사는 프록시가 보낸 `Host` 헤더만 보며, `allowedHosts`가 같은 규칙을 `X-Forwarded-Host`에 적용합니다. 클라이언트가 보낸 `X-Forwarded-*` 헤더는 프록시가 덮어쓰게 하세요. 모든 클라이언트가 프록시 주소를 함께 쓰므로 `maxConnectionsPerAddress`도 올리세요.
+- `minRequestBodyRate(240)`을 설정하세요. 기본값은 꺼짐이며, 바디를 아주 조금씩 보내면서 워커를 붙잡는 클라이언트를 끊습니다. 응답을 아주 조금씩 읽는 클라이언트를 끊는 `minResponseRate`는 3.3.0부터 기본값이 초당 240바이트이고, 0으로 끕니다.
+- 리버스 프록시 뒤에서는 `new ForwardedHeadersFilter("<프록시 주소>")`를 첫 필터로 두고, 공개 이름을 `TinyHttpd.builder().allowedHosts("nas.example.com")`로 등록하세요. 3.3.0부터 이 목록을 `X-Forwarded-Host`에도 적용하며, 다른 이름은 421로 거부합니다. 필터의 `allowedHosts(...)`를 따로 지정하면 전달된 이름에는 그 목록만 씁니다. 클라이언트가 보낸 `X-Forwarded-*` 헤더는 프록시가 덮어쓰게 하세요. 모든 클라이언트가 프록시 주소를 함께 쓰므로 `maxConnectionsPerAddress`도 올리세요.
 - 접근 로그에는 쿼리 문자열이 남습니다. URL에 토큰이 들어가면 `new AccessLogFilter().logQuery(false)`를 사용하세요.
-- `Router`는 `/admin/`을 `/admin` 라우트로 처리하지만 `getPath()`에는 슬래시가 남습니다. 필터가 경로로 라우트를 보호한다면 `strictTrailingSlash(true)`를 사용하세요.
+- 3.3.0부터 `Router`는 슬래시로 끝나는 패턴이 없으면 `/admin/`에 404로 답합니다. 그래서 경로로 `/admin`을 보호하는 필터를 끝 슬래시로 우회할 수 없습니다. `strictTrailingSlash(false)`로 이전 방식을 쓰면 필터가 두 표기를 모두 검사해야 합니다.
 - 세션은 30분 동안 요청이 없으면 끝납니다. `SessionFilter.maxLifetime(millis)`는 계속 사용 중인 세션의 수명도 제한합니다. `Session.rotate`는 새 ID와 함께 새 CSRF 토큰도 만들므로 페이지에 새 토큰을 전달하세요.
 
 ## 7. HTTPS 활성화
@@ -402,7 +402,7 @@ Android 앱이 HTTP 클라이언트도 포함한다면 그 앱의 평문·TLS �
 
 ## 9. NanoHttpd에서 이식
 
-| NanoHttpd 사용 방식 | TinyHttpd 3.2.1 |
+| NanoHttpd 사용 방식 | TinyHttpd 3.3.0 |
 |---|---|
 | 서버를 상속하고 `serve(...)` 재정의 | `Handler`와 필요 시 `Router`를 지정해 서버 구성 |
 | `newFixedLengthResponse(...)` | 상태·타입을 지정하고 `Response.getWriter()` 또는 `getOutputStream()`에 쓰기 |
@@ -411,7 +411,7 @@ Android 앱이 HTTP 클라이언트도 포함한다면 그 앱의 평문·TLS �
 | 요청 가로채기 | `Filter`를 등록하고 계속 처리하려면 `chain.doFilter(...)` 호출 |
 | 파일 전체 버퍼링 | `StaticFileHandler`, `FileResponses.serve(...)`, `Response.sendFile(...)` 사용 |
 
-코어는 Servlet 컨테이너가 아니며 servlet JAR에 의존하지 않습니다. 파라미터·문자셋 기본값·제공하지 않는 컨테이너 기능은 [Servlet API와 다른 점](../api/servlet-differences.md)을 참고하세요. 3.2.1은 TinyHttpd의 버전이며 원본 NanoHttpd의 릴리스라고 주장하지 않습니다.
+코어는 Servlet 컨테이너가 아니며 servlet JAR에 의존하지 않습니다. 파라미터·문자셋 기본값·제공하지 않는 컨테이너 기능은 [Servlet API와 다른 점](../api/servlet-differences.md)을 참고하세요. 3.3.0은 TinyHttpd의 버전이며 원본 NanoHttpd의 릴리스라고 주장하지 않습니다.
 
 ## 10. 문제 해결과 재배포
 

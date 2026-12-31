@@ -18,14 +18,14 @@ import com.snoworca.tinyhttpd.http.Response;
  * (server name and port, used for example by {@code CsrfFilter}'s origin check) only when the direct peer
  * is a trusted proxy. The client address is the rightmost {@code X-Forwarded-For} entry that is not a trusted proxy.
  * Headers from untrusted peers are ignored, so clients cannot spoof their address; entries that are not IP addresses
- * are never used. The server's own host check runs before this filter and sees only the {@code Host} header, so give
- * the public names to {@link #allowedHosts} when the proxy accepts any host name.
+ * are never used. A forwarded host must pass the server's host check, so name public hosts in
+ * {@code TinyHttpd.Builder.allowedHosts} or in {@link #allowedHosts}.
  */
 public final class ForwardedHeadersFilter implements Filter {
 
     private final Set<String> trusted;
 
-    /** Checks forwarded hosts; null accepts any. */
+    /** Checks forwarded hosts; null leaves them to the host check that ran before, if any. */
     private volatile HostAllowlistFilter hosts;
 
     /** @param trustedProxies proxy addresses as {@link Request#getRemoteAddr()} reports them */
@@ -35,6 +35,7 @@ public final class ForwardedHeadersFilter implements Filter {
 
     /**
      * Refuses other {@code X-Forwarded-Host} names with 421, like {@link HostAllowlistFilter} does for {@code Host}.
+     * These names replace the server's list, which applies by default (since 3.3.0) unless its host check is off.
      *
      * @param names public host names; IP literals and {@code localhost} always pass
      * @return this filter
@@ -73,6 +74,9 @@ public final class ForwardedHeadersFilter implements Filter {
         final String host = first(request.getHeader("X-Forwarded-Host"));
         final String port = first(request.getHeader("X-Forwarded-Port"));
         HostAllowlistFilter check = hosts;
+        if (check == null) {
+            check = (HostAllowlistFilter) request.getAttribute(HostAllowlistFilter.ATTRIBUTE);
+        }
         if (check != null && host != null && !check.isAllowed(nameOf(host))) {
             throw new HttpException(421, "forwarded host not allowed");
         }

@@ -73,6 +73,38 @@ public class SecurityHardeningTest extends EngineTestBase {
     }
 
     @Test
+    public void sa16_serverAllowlistAlsoChecksForwardedHosts() throws Exception {
+        routes.put("/", (req, res) -> text(res, req.getServerName()));
+        hostCheck = true;
+        start(TestServers.builder().allowedHosts("x", "nas.example").filter(new ForwardedHeadersFilter("127.0.0.1")));
+        assertEquals("nas.example", get("/", "X-Forwarded-Host: nas.example:8443\r\n").body);
+        assertEquals("192.168.0.2", get("/", "X-Forwarded-Host: 192.168.0.2\r\n").body);
+        assertEquals(421, get("/", "X-Forwarded-Host: evil.example\r\n").status());
+        assertEquals("x", get("/", "").body);
+    }
+
+    @Test
+    public void sa16_filterAllowlistReplacesTheServers() throws Exception {
+        routes.put("/", (req, res) -> text(res, req.getServerName()));
+        hostCheck = true;
+        start(TestServers.builder().allowedHosts("x", "lan.example")
+                .filter(new ForwardedHeadersFilter("127.0.0.1").allowedHosts("nas.example")));
+        assertEquals("nas.example", get("/", "X-Forwarded-Host: nas.example\r\n").body);
+        assertEquals(421, get("/", "X-Forwarded-Host: lan.example\r\n").status());
+    }
+
+    @Test
+    public void sa16_forwardedHostsAreFreeWithoutHostCheckOrTrust() throws Exception {
+        routes.put("/", (req, res) -> text(res, req.getServerName()));
+        start(TestServers.builder().filter(new ForwardedHeadersFilter("127.0.0.1"))); // hostCheck is off here
+        assertEquals("any.example", get("/", "X-Forwarded-Host: any.example\r\n").body);
+        server.stop(100);
+        hostCheck = true;
+        start(TestServers.builder().allowedHosts("x").filter(new ForwardedHeadersFilter("10.0.0.1")));
+        assertEquals("ignored from an untrusted peer", "x", get("/", "X-Forwarded-Host: any.example\r\n").body);
+    }
+
+    @Test
     public void sa17_forwardedAddressesMayHavePortsAndBrackets() throws Exception {
         routes.put("/", (req, res) -> text(res, req.getRemoteAddr()));
         start(TestServers.builder().filter(new ForwardedHeadersFilter("127.0.0.1")));
@@ -178,8 +210,33 @@ public class SecurityHardeningTest extends EngineTestBase {
     }
 
     @Test
-    public void sa27_offByDefault() throws Exception {
+    public void sa27_zeroTurnsItOff() throws Exception {
         slowReader(0, 20, false);
+    }
+
+    @Test
+    public void sa27_defaultRateToleratesAPausedDownload() throws Exception {
+        final int size = 16 * 1024 * 1024;
+        routes.put("/", (req, res) -> {
+            byte[] b = new byte[64 * 1024];
+            for (int i = 0; i < size / b.length; i++) {
+                res.getOutputStream().write(b);
+            }
+        });
+        start(TestServers.builder());
+        assertEquals(240, server.getConfig().getMinResponseRate());
+        try (RawConnection c = connect(8192)) {
+            c.send("GET / HTTP/1.0\r\nHost: x\r\n\r\n");
+            InputStream in = c.input();
+            long got = Math.max(0, in.read(new byte[1024]));
+            Thread.sleep(8000); // longer than the 5 s of blocked writes that are free
+            byte[] b = new byte[64 * 1024];
+            for (int n; (n = in.read(b)) >= 0;) {
+                got += n;
+            }
+            assertTrue("got " + got, got > size);
+            assertEquals(0, server.getStats().writeTimeouts);
+        }
     }
 
     // ------------------------------------------------------------------ SA-32, SA-34

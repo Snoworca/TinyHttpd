@@ -287,7 +287,7 @@ public final class TinyHttpd {
         int headerTimeout = 10000;
         int bodyReadTimeout = 30000;
         int minRequestBodyRate = 0;
-        int minResponseRate = 0;
+        int minResponseRate = 240;
         int writeTimeout = 30000;
         int queueWaitTimeout = 5000;
         int workerKeepAlive = 60000;
@@ -457,6 +457,9 @@ public final class TinyHttpd {
         }
 
         /**
+         * Since 3.3.0 {@link com.snoworca.tinyhttpd.http.filter.ForwardedHeadersFilter} applies these names to
+         * {@code X-Forwarded-Host} too, unless it has its own.
+         *
          * @param names host names allowed besides IP literals and {@code localhost}, for example {@code nas.local}
          * @return this builder
          */
@@ -610,8 +613,7 @@ public final class TinyHttpd {
          * Slow-reader guard: once writes of a response have blocked 5 s in total, a client taking it slower than this
          * is disconnected. Event streams and upgraded connections are exempt.
          *
-         * @param value minimum response rate in bytes per second, 0 for none; default 0 (off). 240 is a lenient
-         *        setting for servers reachable from the Internet
+         * @param value minimum response rate in bytes per second, 0 for none; default 240 (0 before 3.3.0)
          * @return this builder
          */
         public Builder minResponseRate(int value) {

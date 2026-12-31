@@ -15,9 +15,13 @@ import com.snoworca.tinyhttpd.http.Response;
  * DNS rebinding defense: answers 421 unless the request's host is an IP literal, {@code localhost} or one of the
  * allowed names. A rebinding attack always uses the attacker's domain name, so IP literals are safe to allow and LAN
  * use needs no configuration even when DHCP changes the device address. Names compare case-insensitively without a
- * trailing dot; ports are ignored.
+ * trailing dot; ports are ignored. A later {@link ForwardedHeadersFilter} without names of its own applies the same rule
+ * to {@code X-Forwarded-Host}.
  */
 public final class HostAllowlistFilter implements Filter {
+
+    /** Request attribute that hands this filter to a later {@link ForwardedHeadersFilter}. */
+    static final String ATTRIBUTE = HostAllowlistFilter.class.getName();
 
     private final Set<String> names = new HashSet<String>();
 
@@ -34,6 +38,9 @@ public final class HostAllowlistFilter implements Filter {
         String host = request.getServerName();
         if (host != null && !isAllowed(host)) {
             throw new HttpException(421, "host not allowed");
+        }
+        if (request.getHeader("X-Forwarded-Host") != null) { // otherwise nobody needs it: spare the attribute map
+            request.setAttribute(ATTRIBUTE, this);
         }
         chain.doFilter(request, response);
     }

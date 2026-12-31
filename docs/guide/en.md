@@ -1,6 +1,6 @@
 [English](en.md) | [한국어](ko.md) | [README](../../README.md)
 
-# TinyHttpd 3.2.1 user guide
+# TinyHttpd 3.3.0 user guide
 
 Build a local HTTP service, then add forms, file transfer, SSE, WebSocket, sessions, and TLS. This guide targets Java developers embedding TinyHttpd in JVM or Android applications. Commands use Bash on macOS/Linux; JDK 17 and an internet connection are required for the walkthrough. The library uses Java 8 bytecode and checks its platform APIs against Android API 21. Physical-device validation remains pending.
 
@@ -8,7 +8,7 @@ TinyHttpd independently continues NanoHttpd from development commit `efb2ebf` (`
 
 ## 1. Install and choose modules
 
-All coordinates use group `com.snoworca` and version `3.2.1` on Maven Central. Optional modules bring the core transitively. The walkthrough uses all five; a minimal server needs only `tinyhttpd-core`.
+All coordinates use group `com.snoworca` and version `3.3.0` on Maven Central. Optional modules bring the core transitively. The walkthrough uses all five; a minimal server needs only `tinyhttpd-core`.
 
 | Module | Provides |
 |---|---|
@@ -38,11 +38,11 @@ repositories {
 }
 
 dependencies {
-    implementation 'com.snoworca:tinyhttpd-core:3.2.1'
-    implementation 'com.snoworca:tinyhttpd-router:3.2.1'
-    implementation 'com.snoworca:tinyhttpd-webserver:3.2.1'
-    implementation 'com.snoworca:tinyhttpd-websocket:3.2.1'
-    implementation 'com.snoworca:tinyhttpd-session:3.2.1'
+    implementation 'com.snoworca:tinyhttpd-core:3.3.0'
+    implementation 'com.snoworca:tinyhttpd-router:3.3.0'
+    implementation 'com.snoworca:tinyhttpd-webserver:3.3.0'
+    implementation 'com.snoworca:tinyhttpd-websocket:3.3.0'
+    implementation 'com.snoworca:tinyhttpd-session:3.3.0'
 }
 
 java {
@@ -319,10 +319,10 @@ The builder normally creates daemon threads. This JVM program uses `daemon(false
 
 ### Servers reachable from the Internet or behind a proxy
 
-- Set `minRequestBodyRate(240)` and `minResponseRate(240)`. Both are off by default; they disconnect clients that send or read a trickle to hold a worker.
-- Behind a reverse proxy, install `new ForwardedHeadersFilter("<proxy address>").allowedHosts("nas.example.com")` as the first filter. The built-in host check sees only the `Host` header the proxy sends; `allowedHosts` applies the same rule to `X-Forwarded-Host`. Have the proxy overwrite client-supplied `X-Forwarded-*` headers. All clients share the proxy's address, so raise `maxConnectionsPerAddress` too.
+- Set `minRequestBodyRate(240)`, which is off by default, to disconnect clients that send a body in a trickle to hold a worker. The counterpart for clients that read a response in a trickle, `minResponseRate`, is 240 bytes per second by default since 3.3.0; 0 turns it off.
+- Behind a reverse proxy, install `new ForwardedHeadersFilter("<proxy address>")` as the first filter and add the public name with `TinyHttpd.builder().allowedHosts("nas.example.com")`. Since 3.3.0 that list also applies to `X-Forwarded-Host`; other names get 421. The filter's own `allowedHosts(...)` replaces the list for forwarded names. Have the proxy overwrite client-supplied `X-Forwarded-*` headers. All clients share the proxy's address, so raise `maxConnectionsPerAddress` too.
 - The access log contains query strings. If your URLs carry tokens, use `new AccessLogFilter().logQuery(false)`.
-- `Router` matches `/admin/` to the route `/admin`, while `getPath()` keeps the slash. If a filter guards routes by path, use `strictTrailingSlash(true)`.
+- Since 3.3.0 `Router` answers `/admin/` with 404 unless a pattern ends with that slash, so a filter that guards `/admin` by path cannot be bypassed with it. If you restore the old matching with `strictTrailingSlash(false)`, such a filter must check both spellings.
 - Sessions end after 30 minutes without a request. `SessionFilter.maxLifetime(millis)` also limits sessions that stay active. `Session.rotate` issues a new CSRF token as well as a new ID, so send the new token to the page.
 
 ## 7. Enable HTTPS
@@ -402,7 +402,7 @@ If an Android app is also an HTTP client, its cleartext/TLS policy is separate f
 
 ## 9. Migrate from NanoHttpd
 
-| NanoHttpd pattern | TinyHttpd 3.2.1 |
+| NanoHttpd pattern | TinyHttpd 3.3.0 |
 |---|---|
 | Subclass the server and override `serve(...)` | Build `TinyHttpd` with a `Handler`, optionally a `Router` |
 | `newFixedLengthResponse(...)` | Set status/type, then write to `Response.getWriter()` or `getOutputStream()` |
@@ -411,7 +411,7 @@ If an Android app is also an HTTP client, its cleartext/TLS policy is separate f
 | Intercept requests | Register `Filter` implementations and call `chain.doFilter(...)` to continue |
 | Whole-file buffering | `StaticFileHandler`, `FileResponses.serve(...)`, or `Response.sendFile(...)` |
 
-The core is not a Servlet container and does not require a servlet JAR. See [Servlet API differences](../api/servlet-differences.en.md) for request parameters, charset defaults, and unavailable container features. Version 3.2.1 belongs to TinyHttpd and does not claim to be an upstream NanoHttpd release.
+The core is not a Servlet container and does not require a servlet JAR. See [Servlet API differences](../api/servlet-differences.en.md) for request parameters, charset defaults, and unavailable container features. Version 3.3.0 belongs to TinyHttpd and does not claim to be an upstream NanoHttpd release.
 
 ## 10. Troubleshoot and redistribute
 

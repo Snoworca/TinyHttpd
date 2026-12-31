@@ -191,13 +191,22 @@ public class RouterTest {
     public void sa29_strictTrailingSlash() throws IOException {
         Router r = new Router().get("/admin", says("a")).get("/", says("root")).mount("/m", says("m"))
                 .get("/files/{p*}", says("f"));
-        assertEquals(200, send(r, "GET", "/admin/").status());
-        r.strictTrailingSlash(true);
         assertEquals(404, send(r, "GET", "/admin/").status());
         assertEquals(200, send(r, "GET", "/admin").status());
         assertEquals(200, send(r, "GET", "/").status());
         assertEquals(200, send(r, "GET", "/m/").status());
         assertEquals(200, send(r, "GET", "/files/a/").status());
         assertEquals(200, send(r, "GET", "/files/").status());
+        r.strictTrailingSlash(false);
+        assertEquals(200, send(r, "GET", "/admin/").status());
+    }
+
+    @Test
+    public void sa29_slashedPatternsMatchOnlySlashedPaths() throws IOException {
+        Router r = new Router().get("/docs/", says("d")).get("/users/{id}", says("u")).post("/users/", says("p"));
+        assertEquals(200, send(r, "GET", "/docs/").status());
+        assertEquals(404, send(r, "GET", "/docs").status());
+        assertEquals("no empty variable", 405, send(r, "GET", "/users/").status());
+        assertEquals(200, send(r, "POST", "/users/").status());
     }
 }

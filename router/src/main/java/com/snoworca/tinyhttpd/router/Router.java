@@ -17,7 +17,8 @@ import com.snoworca.tinyhttpd.http.Response;
 /**
  * Routes requests by method and path pattern. Patterns are literal segments, {@code {name}} (one segment) and
  * {@code {name*}} (the rest, last only), matched against the decoded {@link Request#getPath()}. A route with more
- * literal segments wins; ties go to the earlier registration. A known path without the method gets 405 with
+ * literal segments wins; ties go to the earlier registration. {@code /a} and {@code /a/} are different paths unless
+ * {@link #strictTrailingSlash} is turned off. A known path without the method gets 405 with
  * {@code Allow}; HEAD uses GET routes; OPTIONS answers {@code Allow} automatically. Register routes before the server
  * starts; matching is then thread safe.
  */
@@ -32,6 +33,9 @@ public final class Router implements Handler {
         final int literals;
 
         final boolean rest;
+
+        /** The pattern ends with a slash. */
+        final boolean slashed;
 
         final Handler handler;
 
@@ -64,6 +68,7 @@ public final class Router implements Handler {
             }
             this.literals = lit;
             this.rest = r;
+            this.slashed = segments.length > 0 && segments[segments.length - 1].isEmpty();
         }
 
         /** @return captured variables, or null if the path does not match */
@@ -97,7 +102,7 @@ public final class Router implements Handler {
         }
     }
 
-    private volatile boolean strictTrailingSlash;
+    private volatile boolean strictTrailingSlash = true;
 
     private final List<Route> routes = new ArrayList<Route>();
 
@@ -183,11 +188,13 @@ public final class Router implements Handler {
     }
 
     /**
-     * By default {@code /admin/} matches the route {@code /admin} while {@link Request#getPath()} keeps the slash, so a
-     * filter that guards a route by comparing paths must handle both spellings. Strict matching answers the extra
-     * slash with 404 instead; mounts and <code>{name*}</code> routes always accept it.
+     * By default {@code /admin/} does not match the route {@code /admin}; only a pattern that ends with a slash
+     * matches it. Mounts and <code>{name*}</code> routes always accept the slash. Lenient matching, the only behavior
+     * before 3.2.0 and the default before 3.3.0, sends {@code /admin/} to {@code /admin} while
+     * {@link Request#getPath()} keeps the slash, so a filter that guards a route by comparing paths must then handle
+     * both spellings.
      *
-     * @param strict default false
+     * @param strict default true
      * @return this router
      */
     public Router strictTrailingSlash(boolean strict) {
@@ -200,6 +207,7 @@ public final class Router implements Handler {
         String path = req.getPath();
         String[] parts = path.equals("/") ? new String[0] : path.substring(1).split("/", -1);
         boolean extraSlash = parts.length > 0 && parts[parts.length - 1].isEmpty();
+        String[] slashedParts = parts;
         if (extraSlash) {
             parts = java.util.Arrays.copyOf(parts, parts.length - 1);
         }
@@ -212,10 +220,11 @@ public final class Router implements Handler {
             snapshot = new ArrayList<Route>(routes);
         }
         for (Route r : snapshot) {
-            if (extraSlash && strictTrailingSlash && !r.mount && !r.rest) {
+            boolean exact = extraSlash && strictTrailingSlash && !r.mount && !r.rest;
+            if (exact && !r.slashed) {
                 continue;
             }
-            Map<String, String> vars = r.match(parts);
+            Map<String, String> vars = r.match(exact ? slashedParts : parts);
             if (vars == null) {
                 continue;
             }

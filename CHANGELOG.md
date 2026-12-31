@@ -1,5 +1,53 @@
 # Changelog
 
+## 3.3.0 - 2027-01-01
+
+## English
+
+TinyHttpd 3.3.0 turns on three protections that 3.2.0 offered as options. The API is source and binary compatible, but defaults change: read the list below before upgrading.
+
+### Changed defaults
+
+| Protection | Now | To restore the old behavior |
+|---|---|---|
+| Trailing slash in `Router` | `/admin/` no longer matches the route `/admin` and gets 404, so a filter that compares paths cannot be bypassed with it. Mounts and `{name*}` routes still accept the slash. | `router.strictTrailingSlash(false)` |
+| Forwarded host names | `ForwardedHeadersFilter` checks `X-Forwarded-Host` against the server's `allowedHosts`; other names get 421. IP addresses and `localhost` always pass. | Add your public name to `allowedHosts(...)`. A list set on the filter itself keeps working as before. |
+| Slow readers | A client that takes a response slower than 240 bytes per second, counted once writes have been blocked for 5 seconds in total, is disconnected. | `minResponseRate(0)` |
+
+### Added
+
+- A `Router` pattern that ends with a slash, such as `/docs/`, matches exactly that path. Before, it never matched.
+
+### Who should check
+
+- Apps behind a reverse proxy that use `ForwardedHeadersFilter`: register the public host name, or requests get 421.
+- Apps whose links or clients add a slash to a route: register that spelling too.
+
+No dependencies were added. BSD 3-Clause and the original NanoHttpd notices are included in every JAR.
+
+## 한국어
+
+TinyHttpd 3.3.0은 3.2.0에서 옵션으로 제공하던 보호 기능 세 가지를 기본으로 켭니다. API는 소스와 바이너리 모두 호환되지만 기본 동작이 바뀌므로, 업그레이드하기 전에 아래 표를 확인하세요.
+
+### 바뀐 기본값
+
+| 보호 기능 | 바뀐 동작 | 이전 동작으로 되돌리기 |
+|---|---|---|
+| `Router`의 끝 슬래시 | `/admin/`은 `/admin` 라우트와 일치하지 않고 404를 받습니다. 경로를 비교하는 필터를 끝 슬래시로 우회할 수 없습니다. 마운트와 `{name*}` 라우트는 계속 슬래시를 받습니다. | `router.strictTrailingSlash(false)` |
+| 프록시가 전달한 호스트 이름 | `ForwardedHeadersFilter`가 `X-Forwarded-Host`를 서버의 `allowedHosts`로 검사하고, 다른 이름은 421로 거부합니다. IP 주소와 `localhost`는 항상 허용합니다. | 공개 이름을 `allowedHosts(...)`에 추가하세요. 필터에 직접 지정한 목록은 전과 같이 동작합니다. |
+| 느리게 읽는 클라이언트 | 쓰기가 막힌 시간이 모두 5초를 넘은 뒤, 응답을 초당 240바이트보다 느리게 받는 클라이언트의 연결을 끊습니다. | `minResponseRate(0)` |
+
+### 추가
+
+- `/docs/`처럼 슬래시로 끝나는 `Router` 패턴은 정확히 그 경로와 일치합니다. 전에는 어떤 요청과도 일치하지 않았습니다.
+
+### 확인이 필요한 앱
+
+- 리버스 프록시 뒤에서 `ForwardedHeadersFilter`를 쓰는 앱: 공개 호스트 이름을 등록하지 않으면 421을 받습니다.
+- 링크나 클라이언트가 라우트 끝에 슬래시를 붙이는 앱: 그 표기도 등록하세요.
+
+의존성은 추가하지 않았습니다. 모든 JAR에 BSD 3-Clause 및 원본 NanoHttpd 고지를 포함합니다.
+
 ## 3.2.1 - 2026-12-31
 
 ## English
