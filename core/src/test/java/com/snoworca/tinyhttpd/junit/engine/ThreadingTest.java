@@ -45,6 +45,9 @@ public class ThreadingTest extends EngineTestBase {
     /** Counted down when a /block handler is running (busy also counts TLS handshakes). */
     private final CountDownLatch entered = new CountDownLatch(1);
 
+    /** Counted down when a /read handler is running. */
+    private final CountDownLatch reading = new CountDownLatch(1);
+
     private final AtomicReference<Object> seen = new AtomicReference<Object>();
 
     @Before
@@ -74,6 +77,7 @@ public class ThreadingTest extends EngineTestBase {
 
             @Override
             public void handle(Request req, Response res) throws IOException {
+                reading.countDown();
                 try {
                     InputStream in = req.getInputStream();
                     while (in.read() != -1) {
@@ -875,17 +879,18 @@ public class ThreadingTest extends EngineTestBase {
     @Test
     public void th11_stopInterruptsStuckHandlers() throws Exception {
         start();
-        RawConnection reading = connect();
-        reading.send("POST /read HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n\r\n");
+        RawConnection waiting = connect();
+        waiting.send("POST /read HTTP/1.1\r\nHost: x\r\nContent-Length: 10\r\n\r\n");
         RawConnection sleeping = request(port, "/block");
-        awaitBusy(2);
+        assertTrue(reading.await(5, TimeUnit.SECONDS));
+        assertTrue(entered.await(5, TimeUnit.SECONDS));
         long start = System.currentTimeMillis();
         server.stop(500);
         long elapsed = System.currentTimeMillis() - start;
         assertTrue("stop took " + elapsed, elapsed >= 450 && elapsed < 2000);
         ServerStats s = server.getStats();
         assertEquals(s.toString(), 0, s.workersLeftAfterStop);
-        reading.close();
+        waiting.close();
         sleeping.close();
     }
 

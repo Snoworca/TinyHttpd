@@ -524,7 +524,12 @@ public class BodyIoTest extends EngineTestBase {
                     res.sendFile(big, 0, big.length());
                 }
             });
+            routes.put("/small", (req, res) -> res.sendFile(big, 0, 1));
             start();
+            try (RawConnection warm = connect()) { // classes loaded by the first download are not its cost
+                warm.send("GET /small HTTP/1.1\r\nHost: x\r\n\r\n");
+                assertEquals(200, warm.read().status());
+            }
             final int n = 16;
             final RawConnection[] cs = new RawConnection[n];
             final byte[][] bufs = new byte[n][16 * 1024];
@@ -533,7 +538,6 @@ public class BodyIoTest extends EngineTestBase {
                 cs[i].setReadTimeout(30000);
             }
             long baseline = usedHeap();
-            final AtomicLong peak = new AtomicLong();
             Thread[] ts = new Thread[n];
             final AtomicReference<Throwable> failure = new AtomicReference<Throwable>();
             for (int i = 0; i < n; i++) {
@@ -568,7 +572,18 @@ public class BodyIoTest extends EngineTestBase {
                 ts[i].start();
             }
             Thread.sleep(100);
-            peak.set(usedHeap());
+            // A sample is the live heap plus garbage made since its GC, so the smallest is the closest. Samples count
+            // only while every download is still running.
+            long used = usedHeap();
+            for (int i = 0; i < 10; i++) {
+                long sample = usedHeap();
+                for (Thread t : ts) {
+                    if (!t.isAlive()) {
+                        sample = Long.MAX_VALUE;
+                    }
+                }
+                used = Math.min(used, sample);
+            }
             for (Thread t : ts) {
                 t.join(60000);
             }
@@ -578,7 +593,7 @@ public class BodyIoTest extends EngineTestBase {
             if (failure.get() != null) {
                 throw new AssertionError(failure.get());
             }
-            long growth = peak.get() - baseline;
+            long growth = used - baseline;
             System.out.println("IO-31 heap growth " + growth / 1024 + " KB");
             assertTrue("heap growth " + growth, growth <= 1 << 20);
         } finally {
